@@ -10,5 +10,6 @@ rmcp = { version = "3.12.1", default-features = false, features = [
   "server",
   "transport-io",
 ] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
