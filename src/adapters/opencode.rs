@@ -11,19 +11,19 @@ use serde::Serialize;
 type ReadResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Clone)]
-pub(crate) struct OpenCode {
+pub struct OpenCode {
     db_path: Option<PathBuf>,
 }
 
 impl OpenCode {
-    pub(crate) fn from_env() -> Self {
+    pub fn from_env() -> Self {
         let db_path = env::var_os("OPENCODE_DB_PATH")
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         Self { db_path }
     }
 
-    pub(crate) async fn read_conversation(
+    pub async fn read_conversation(
         &self,
         session_id: String,
         limit: u16,
@@ -49,7 +49,7 @@ impl OpenCode {
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(crate) struct ConversationPage {
+pub struct ConversationPage {
     session: Session,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String", default)]

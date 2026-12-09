@@ -14,7 +14,7 @@ struct HelloArgs {
     name: String,
 }
 
-#[tool_router(router = hello_router, vis = "pub(super)")]
+#[tool_router(router = hello_router, vis = "pub")]
 impl McpServer {
     #[tool(description = "Return a greeting for the given name.")]
     async fn hello(&self, Parameters(args): Parameters<HelloArgs>) -> CallToolResult {

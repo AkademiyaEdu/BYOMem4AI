@@ -7,8 +7,8 @@ use rmcp::{
 use crate::adapters::opencode::OpenCode;
 
 #[derive(Clone)]
-pub(super) struct McpServer {
-    pub(super) opencode: OpenCode,
+pub struct McpServer {
+    pub opencode: OpenCode,
 }
 
 #[tool_handler]

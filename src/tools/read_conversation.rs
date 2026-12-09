@@ -25,7 +25,7 @@ struct ReadConversationArgs {
     after: Option<String>,
 }
 
-#[tool_router(router = read_conversation_router, vis = "pub(super)")]
+#[tool_router(router = read_conversation_router, vis = "pub")]
 impl McpServer {
     #[tool(
         description = "Read original user and assistant messages from an OpenCode session in \
