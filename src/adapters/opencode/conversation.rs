@@ -1,28 +1,14 @@
-use std::{
-    env,
-    error::Error,
-    path::{Path, PathBuf},
-};
+use std::{error::Error, path::Path};
 
 use rmcp::schemars::{self, JsonSchema};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::Serialize;
 
+use super::OpenCode;
+
 type ReadResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-#[derive(Clone)]
-pub struct OpenCode {
-    db_path: Option<PathBuf>,
-}
-
 impl OpenCode {
-    pub fn from_env() -> Self {
-        let db_path = env::var_os("OPENCODE_DB_PATH")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from);
-        Self { db_path }
-    }
-
     pub async fn read_conversation(
         &self,
         session_id: String,
