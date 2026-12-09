@@ -1,22 +1,14 @@
 use rmcp::{
     handler::server::wrapper::{Json, Parameters},
-    model::{CallToolResult, ContentBlock},
+    model::CallToolResult,
     schemars, tool, tool_router,
 };
 use serde::Deserialize;
 
-use crate::{
-    opencode::{self, ConversationPage},
-    server::McpServer,
-};
+use super::tool_error;
+use crate::{adapters::opencode::ConversationPage, server::McpServer};
 
 const MAX_MESSAGES: u16 = 50;
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct HelloArgs {
-    #[schemars(length(min = 1))]
-    name: String,
-}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct ReadConversationArgs {
@@ -33,22 +25,8 @@ struct ReadConversationArgs {
     after: Option<String>,
 }
 
-fn tool_error(message: impl ToString) -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(message.to_string())])
-}
-
-#[tool_router(vis = "pub(super)")]
+#[tool_router(router = read_conversation_router, vis = "pub(super)")]
 impl McpServer {
-    #[tool(description = "Return a greeting for the given name.")]
-    async fn hello(&self, Parameters(args): Parameters<HelloArgs>) -> CallToolResult {
-        let name = args.name;
-        if name.is_empty() {
-            return tool_error("name must not be empty");
-        }
-
-        CallToolResult::success(vec![ContentBlock::text(format!("Hello, {name}!"))])
-    }
-
     #[tool(
         description = "Read original user and assistant messages from an OpenCode session in \
         chronological order, with text and tool summaries. With no bounds, return the latest \
@@ -64,22 +42,10 @@ impl McpServer {
                 "limit must be between 1 and {MAX_MESSAGES}"
             )));
         }
-        let path = self.opencode_db_path.clone().ok_or_else(|| {
-            tool_error("Set OPENCODE_DB_PATH to the OpenCode SQLite database path")
-        })?;
-
-        tokio::task::spawn_blocking(move || {
-            opencode::read_conversation(
-                &path,
-                &args.session_id,
-                args.limit,
-                args.before.as_deref(),
-                args.after.as_deref(),
-            )
-        })
-        .await
-        .map_err(tool_error)?
-        .map(Json)
-        .map_err(tool_error)
+        self.opencode
+            .read_conversation(args.session_id, args.limit, args.before, args.after)
+            .await
+            .map(Json)
+            .map_err(tool_error)
     }
 }

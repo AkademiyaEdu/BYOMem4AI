@@ -1,4 +1,8 @@
-use std::{error::Error, path::Path};
+use std::{
+    env,
+    error::Error,
+    path::{Path, PathBuf},
+};
 
 use rmcp::schemars::{self, JsonSchema};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -6,8 +10,46 @@ use serde::Serialize;
 
 type ReadResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
+#[derive(Clone)]
+pub(crate) struct OpenCode {
+    db_path: Option<PathBuf>,
+}
+
+impl OpenCode {
+    pub(crate) fn from_env() -> Self {
+        let db_path = env::var_os("OPENCODE_DB_PATH")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        Self { db_path }
+    }
+
+    pub(crate) async fn read_conversation(
+        &self,
+        session_id: String,
+        limit: u16,
+        before: Option<String>,
+        after: Option<String>,
+    ) -> ReadResult<ConversationPage> {
+        let path = self
+            .db_path
+            .clone()
+            .ok_or("Set OPENCODE_DB_PATH to the OpenCode SQLite database path")?;
+
+        tokio::task::spawn_blocking(move || {
+            read_conversation(
+                &path,
+                &session_id,
+                limit,
+                before.as_deref(),
+                after.as_deref(),
+            )
+        })
+        .await?
+    }
+}
+
 #[derive(Serialize, JsonSchema)]
-pub(super) struct ConversationPage {
+pub(crate) struct ConversationPage {
     session: Session,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String", default)]
@@ -40,7 +82,7 @@ enum Content {
     Tool { name: String, status: String },
 }
 
-pub(super) fn read_conversation(
+fn read_conversation(
     path: &Path,
     session_id: &str,
     limit: u16,
