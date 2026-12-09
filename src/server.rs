@@ -1,14 +1,14 @@
-use std::path::PathBuf;
-
 use rmcp::{
     ServerHandler,
     model::{Implementation, ServerCapabilities, ServerConfig},
     tool_handler,
 };
 
+use crate::adapters::opencode::OpenCode;
+
 #[derive(Clone)]
 pub(super) struct McpServer {
-    pub(super) opencode_db_path: Option<PathBuf>,
+    pub(super) opencode: OpenCode,
 }
 
 #[tool_handler]

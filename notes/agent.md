@@ -6,4 +6,5 @@ Start changes from a branch based on `main`. Commit and push the branch, then op
 
 - `src/main.rs`: process entry point and startup.
 - `src/server.rs`: MCP server type, capabilities, and protocol handlers.
-- `src/tools.rs`: MCP tool definitions, argument types, and implementations.
+- `src/adapters/`: source-specific configuration and data access, one module per source.
+- `src/tools/`: MCP tool definitions, argument types, and implementations. Name each file after its tool and register its router in `mod.rs`.
