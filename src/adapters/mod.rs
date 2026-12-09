@@ -1,1 +1,1 @@
-pub(crate) mod opencode;
+pub mod opencode;

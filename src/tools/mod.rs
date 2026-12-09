@@ -9,7 +9,7 @@ use rmcp::{
 use crate::server::McpServer;
 
 impl McpServer {
-    pub(super) fn tool_router() -> ToolRouter<Self> {
+    pub fn tool_router() -> ToolRouter<Self> {
         Self::hello_router() + Self::read_conversation_router()
     }
 }
