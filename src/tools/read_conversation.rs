@@ -43,7 +43,12 @@ impl McpServer {
             )));
         }
         self.opencode
-            .read_conversation(args.session_id, args.limit, args.before, args.after)
+            .read_conversation(
+                &args.session_id,
+                args.limit,
+                args.before.as_deref(),
+                args.after.as_deref(),
+            )
             .await
             .map(Json)
             .map_err(tool_error)
