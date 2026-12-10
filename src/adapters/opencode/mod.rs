@@ -3,7 +3,7 @@ mod messages;
 mod parts;
 mod turn;
 
-use std::{env, error::Error};
+use std::{error::Error, path::PathBuf};
 
 use sqlx::{
     Sqlite, SqlitePool, Transaction,
@@ -21,17 +21,15 @@ pub struct OpenCode {
 }
 
 impl OpenCode {
-    pub fn from_env() -> Self {
-        let pool = env::var_os("OPENCODE_DB_PATH")
-            .filter(|path| !path.is_empty())
-            .map(|path| {
-                let options = SqliteConnectOptions::new().filename(path).read_only(true);
-                SqlitePoolOptions::new()
-                    .max_connections(1)
-                    .idle_timeout(None)
-                    .max_lifetime(None)
-                    .connect_lazy_with(options)
-            });
+    pub fn new(db_path: Option<PathBuf>) -> Self {
+        let pool = db_path.map(|path| {
+            let options = SqliteConnectOptions::new().filename(path).read_only(true);
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .idle_timeout(None)
+                .max_lifetime(None)
+                .connect_lazy_with(options)
+        });
         Self { pool }
     }
 
@@ -39,7 +37,7 @@ impl OpenCode {
         let pool = self
             .pool
             .as_ref()
-            .ok_or("Set OPENCODE_DB_PATH to the OpenCode SQLite database path")?;
+            .ok_or("Set opencode_db_path in the YAML config or OPENCODE_DB_PATH")?;
         let db = pool.begin().await.map_err(|error| {
             let options = pool.connect_options();
             format!(
