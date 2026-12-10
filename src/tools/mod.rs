@@ -1,3 +1,4 @@
+mod get_turn;
 mod hello;
 mod read_conversation;
 
@@ -10,7 +11,7 @@ use crate::server::McpServer;
 
 impl McpServer {
     pub fn tool_router() -> ToolRouter<Self> {
-        Self::hello_router() + Self::read_conversation_router()
+        Self::hello_router() + Self::read_conversation_router() + Self::get_turn_router()
     }
 }
 
