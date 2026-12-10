@@ -1,10 +1,26 @@
 use rmcp::schemars::{self, JsonSchema};
 use serde::Serialize;
-use sqlx::{
-    AssertSqlSafe, Row, SqliteConnection, query, query_as, query_scalar, sqlite::SqliteRow,
+use sqlx::{AssertSqlSafe, SqliteConnection, query_as, query_scalar};
+
+use super::{
+    OpenCode, ReadResult,
+    parts::{Content, read_parts},
 };
 
-use super::{OpenCode, ReadResult};
+// Apply the same filter to page rows and cursor lookups. ?4 is include_tools.
+const VISIBLE_MESSAGES: &str = "(
+    m.type = 'user' OR (m.type = 'assistant' AND (
+        EXISTS (
+            SELECT 1 FROM session_part AS p
+            WHERE p.message_id = m.id AND (p.type = 'text' OR (?4 AND p.type = 'tool'))
+        )
+        OR EXISTS (
+            SELECT 1 FROM json_each(m.data, '$.content') AS p
+            WHERE json_extract(p.value, '$.type') = 'text'
+               OR (?4 AND json_extract(p.value, '$.type') = 'tool')
+        )
+    ))
+)";
 
 impl OpenCode {
     pub async fn read_conversation(
@@ -13,6 +29,7 @@ impl OpenCode {
         limit: u16,
         before: Option<&str>,
         after: Option<&str>,
+        include_tools: bool,
     ) -> ReadResult<ConversationPage> {
         let pool = self
             .pool
@@ -25,7 +42,7 @@ impl OpenCode {
                 options.get_filename().display()
             )
         })?;
-        let page = read_page(&mut db, session_id, limit, before, after).await?;
+        let page = read_page(&mut db, session_id, limit, before, after, include_tools).await?;
         db.commit().await?;
         Ok(page)
     }
@@ -58,19 +75,13 @@ struct Message {
     contents: Vec<Content>,
 }
 
-#[derive(Serialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "lowercase")]
-enum Content {
-    Text { text: String },
-    Tool { name: String, status: String },
-}
-
 async fn read_page(
     db: &mut SqliteConnection,
     session_id: &str,
     limit: u16,
     before: Option<&str>,
     after: Option<&str>,
+    include_tools: bool,
 ) -> ReadResult<ConversationPage> {
     let (id, title) = query_as("SELECT id, title FROM session_v2 WHERE id = ?1")
         .bind(session_id)
@@ -95,19 +106,20 @@ async fn read_page(
     // OpenCode's seq is an event sequence with gaps, so paginate by comparison.
     let forward = after.is_some();
     let order = if forward { "ASC" } else { "DESC" };
-    // Only the constant sort direction is interpolated; all values are bound below.
+    // Only fixed SQL fragments are interpolated; all values are bound below.
     let page_sql = format!(
         "SELECT id, type, strftime('%Y-%m-%dT%H:%M:%fZ', time_created / 1000.0, 'unixepoch'),
                 CASE type WHEN 'user' THEN json_extract(data, '$.text')
                           ELSE json_extract(data, '$.content') END
-         FROM session_message
-         WHERE session_id = ?1 AND seq > ?2 AND seq < ?3 AND type IN ('user', 'assistant')
-         ORDER BY seq {order} LIMIT ?4"
+         FROM session_message AS m
+         WHERE session_id = ?1 AND seq > ?2 AND seq < ?3 AND {VISIBLE_MESSAGES}
+         ORDER BY seq {order} LIMIT ?5"
     );
     let mut rows = query_as::<_, (String, String, String, Option<String>)>(AssertSqlSafe(page_sql))
         .bind(session_id)
         .bind(lower)
         .bind(upper)
+        .bind(include_tools)
         .bind(i64::from(limit) + 1)
         .fetch_all(&mut *db)
         .await?;
@@ -125,7 +137,7 @@ async fn read_page(
                 .map(|text| Content::Text { text })
                 .collect()
         } else {
-            read_parts(db, &id, content).await?
+            read_parts(db, &id, content, include_tools).await?
         };
 
         messages.push(Message {
@@ -141,12 +153,12 @@ async fn read_page(
         let has_older = if !forward {
             has_more
         } else {
-            before.is_none() && has_messages(db, session_id, i64::MIN, lower).await?
+            before.is_none() && has_messages(db, session_id, i64::MIN, lower, include_tools).await?
         };
         let has_newer = if forward {
             has_more
         } else {
-            before.is_some() && has_messages(db, session_id, upper, i64::MAX).await?
+            before.is_some() && has_messages(db, session_id, upper, i64::MAX, include_tools).await?
         };
         (
             has_older.then(|| first.id.clone()),
@@ -183,55 +195,19 @@ async fn has_messages(
     session_id: &str,
     lower: i64,
     upper: i64,
+    include_tools: bool,
 ) -> Result<bool, sqlx::Error> {
-    query_scalar(
+    let sql = format!(
         "SELECT EXISTS(
-            SELECT 1 FROM session_message
-            WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3
-              AND type IN ('user', 'assistant')
-         )",
-    )
-    .bind(session_id)
-    .bind(lower)
-    .bind(upper)
-    .fetch_one(db)
-    .await
-}
-
-async fn read_parts(
-    db: &mut SqliteConnection,
-    id: &str,
-    inline: Option<String>,
-) -> Result<Vec<Content>, sqlx::Error> {
-    // OpenCode reads split parts by ordinal, followed by any older inline content.
-    query(
-        "WITH parts AS (
-             SELECT 0 AS storage, ordinal, type, data FROM session_part WHERE message_id = ?1
-             UNION ALL
-             SELECT 1, key, json_extract(value, '$.type'), value FROM json_each(?2)
-         )
-         SELECT type,
-                CASE type WHEN 'text' THEN json_extract(data, '$.text')
-                          ELSE json_extract(data, '$.name') END,
-                json_extract(data, '$.state.status')
-         FROM parts WHERE type IN ('text', 'tool')
-         ORDER BY storage, ordinal",
-    )
-    .bind(id)
-    .bind(inline)
-    .try_map(|part: SqliteRow| {
-        let kind: &str = part.try_get(0)?;
-        if kind == "text" {
-            Ok(Content::Text {
-                text: part.try_get(1)?,
-            })
-        } else {
-            Ok(Content::Tool {
-                name: part.try_get(1)?,
-                status: part.try_get(2)?,
-            })
-        }
-    })
-    .fetch_all(db)
-    .await
+            SELECT 1 FROM session_message AS m
+            WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND {VISIBLE_MESSAGES}
+         )"
+    );
+    query_scalar(AssertSqlSafe(sql))
+        .bind(session_id)
+        .bind(lower)
+        .bind(upper)
+        .bind(include_tools)
+        .fetch_one(db)
+        .await
 }

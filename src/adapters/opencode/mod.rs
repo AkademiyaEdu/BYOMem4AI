@@ -1,4 +1,5 @@
 mod conversation;
+mod parts;
 
 use std::{env, error::Error};
 
