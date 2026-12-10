@@ -16,7 +16,7 @@ pub type MessageRow = (String, String, String, Option<String>);
 
 #[derive(Serialize, JsonSchema)]
 pub struct Session {
-    source: &'static str,
+    source: String,
     id: String,
     #[schemars(schema_with = "nullable_title")]
     title: Option<String>,
@@ -34,14 +34,18 @@ pub struct Message {
     contents: Vec<Content>,
 }
 
-pub async fn read_session(db: &mut SqliteConnection, session_id: &str) -> ReadResult<Session> {
+pub async fn read_session(
+    db: &mut SqliteConnection,
+    source: &str,
+    session_id: &str,
+) -> ReadResult<Session> {
     let (id, title) = query_as("SELECT id, title FROM session_v2 WHERE id = ?1")
         .bind(session_id)
         .fetch_optional(db)
         .await?
-        .ok_or_else(|| format!("OpenCode session not found: {session_id}"))?;
+        .ok_or_else(|| format!("OpenCode session not found: {session_id} (source {source:?})"))?;
     Ok(Session {
-        source: "opencode-main",
+        source: source.to_owned(),
         id,
         title,
     })

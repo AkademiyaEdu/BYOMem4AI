@@ -17,29 +17,26 @@ type ReadResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Clone)]
 pub struct OpenCode {
-    pool: Option<SqlitePool>,
+    source: String,
+    pool: SqlitePool,
 }
 
 impl OpenCode {
-    pub fn new(db_path: Option<PathBuf>) -> Self {
-        let pool = db_path.map(|path| {
-            let options = SqliteConnectOptions::new().filename(path).read_only(true);
-            SqlitePoolOptions::new()
-                .max_connections(1)
-                .idle_timeout(None)
-                .max_lifetime(None)
-                .connect_lazy_with(options)
-        });
-        Self { pool }
+    pub fn new(source: String, db_path: PathBuf) -> Self {
+        let options = SqliteConnectOptions::new()
+            .filename(db_path)
+            .read_only(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_lazy_with(options);
+        Self { source, pool }
     }
 
     async fn begin_read(&self) -> ReadResult<Transaction<'static, Sqlite>> {
-        let pool = self
-            .pool
-            .as_ref()
-            .ok_or("Set opencode_db_path in the YAML config or OPENCODE_DB_PATH")?;
-        let db = pool.begin().await.map_err(|error| {
-            let options = pool.connect_options();
+        let db = self.pool.begin().await.map_err(|error| {
+            let options = self.pool.connect_options();
             format!(
                 "Cannot start OpenCode read at {}: {error}",
                 options.get_filename().display()

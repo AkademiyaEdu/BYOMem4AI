@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env,
     error::Error,
     fs,
@@ -11,8 +12,16 @@ use serde::Deserialize;
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    pub opencode_db_path: Option<PathBuf>,
+    #[serde(default)]
+    pub sources: BTreeMap<String, SourceConfig>,
     pub http: Option<HttpConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+pub enum SourceConfig {
+    #[serde(rename = "opencode")]
+    OpenCode { db_path: PathBuf },
 }
 
 #[derive(Deserialize)]
@@ -50,10 +59,15 @@ impl Config {
             Some(_) => return Err("Usage: byomem4ai [--config <path>]".into()),
         };
 
-        if config.opencode_db_path.is_none() {
-            config.opencode_db_path = env::var_os("OPENCODE_DB_PATH")
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from);
+        if config.sources.is_empty()
+            && let Some(path) = env::var_os("OPENCODE_DB_PATH").filter(|path| !path.is_empty())
+        {
+            config.sources.insert(
+                "opencode-main".into(),
+                SourceConfig::OpenCode {
+                    db_path: PathBuf::from(path),
+                },
+            );
         }
         Ok(Some(config))
     }
@@ -61,16 +75,24 @@ impl Config {
     fn read(path: &Path) -> Result<Self, Box<dyn Error>> {
         let text = fs::read_to_string(path)
             .map_err(|error| format!("Cannot read config {}: {error}", path.display()))?;
-        let mut config = serde_yaml_ng::from_str::<Option<Self>>(&text)
+        // A YAML mapping rejects duplicate keys before deserializing into the source map.
+        let mut config = serde_yaml_ng::from_str(&text)
+            .and_then(serde_yaml_ng::from_value::<Option<Self>>)
             .map_err(|error| format!("Invalid config {}: {error}", path.display()))?
             .unwrap_or_default();
 
-        if let Some(db_path) = &mut config.opencode_db_path {
+        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        for (name, source) in &mut config.sources {
+            if name.trim().is_empty() {
+                return Err(format!("Source name is empty in {}", path.display()).into());
+            }
+            let SourceConfig::OpenCode { db_path } = source;
             if db_path.as_os_str().is_empty() {
-                return Err(format!("opencode_db_path is empty in {}", path.display()).into());
+                return Err(
+                    format!("db_path for source {name:?} is empty in {}", path.display()).into(),
+                );
             }
             if db_path.is_relative() {
-                let directory = path.parent().unwrap_or_else(|| Path::new("."));
                 *db_path = directory.join(&db_path);
             }
         }

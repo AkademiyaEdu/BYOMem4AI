@@ -12,6 +12,8 @@ const MAX_MESSAGES: u16 = 50;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct ReadConversationArgs {
+    /// Configured memory source ID (for example, opencode-main).
+    source: String,
     /// The OpenCode session ID (ses_...).
     session_id: String,
     /// Maximum number of messages, counting each user or assistant message separately.
@@ -30,9 +32,10 @@ impl McpServer {
     #[tool(
         description = "Read original user and assistant messages from an OpenCode session in \
         chronological order. Tool calls and tool-only messages are omitted. To inspect one \
-        turn's tool calls, use get_turn with a returned message ID. With no bounds, return the \
-        latest page. Bounds are exclusive message IDs. To page through an interval, keep before \
-        unchanged and set after to newer until it is omitted. Use older as before to page back."
+        turn's tool calls, use get_turn with the same source and a returned message ID. With no \
+        bounds, return the latest page. Bounds are exclusive message IDs. To page through an \
+        interval, keep before unchanged and set after to newer until it is omitted. Use older \
+        as before to page back."
     )]
     async fn read_conversation(
         &self,
@@ -43,7 +46,8 @@ impl McpServer {
                 "limit must be between 1 and {MAX_MESSAGES}"
             )));
         }
-        self.opencode
+        self.source(&args.source)
+            .map_err(tool_error)?
             .read_conversation(
                 &args.session_id,
                 args.limit,

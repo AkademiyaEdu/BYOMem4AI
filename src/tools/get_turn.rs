@@ -10,6 +10,8 @@ use crate::{adapters::opencode::ConversationTurn, server::McpServer};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct GetTurnArgs {
+    /// Configured memory source ID (for example, opencode-main).
+    source: String,
     /// The OpenCode session ID (ses_...).
     session_id: String,
     /// Any user or assistant message ID (msg_...) in the target turn.
@@ -28,7 +30,8 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<GetTurnArgs>,
     ) -> Result<Json<ConversationTurn>, CallToolResult> {
-        self.opencode
+        self.source(&args.source)
+            .map_err(tool_error)?
             .get_turn(&args.session_id, &args.message_id)
             .await
             .map(Json)
