@@ -22,7 +22,7 @@ impl McpServer {
         description = "Get the OpenCode turn containing a particular message, including user \
         prompts, assistant text, and tool calls with inputs, text outputs, and errors. Use \
         read_conversation to find the message first. Turns use OpenCode's idle markers. \
-        Older ChatGPT conversions without those markers have inferred boundaries."
+        A turn with no closing marker includes messages through the end of the session."
     )]
     async fn get_turn(
         &self,
