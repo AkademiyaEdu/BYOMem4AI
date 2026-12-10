@@ -1,12 +1,8 @@
-use std::{error::Error, path::Path};
-
 use rmcp::schemars::{self, JsonSchema};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-use super::OpenCode;
-
-type ReadResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+use super::{OpenCode, ReadResult};
 
 impl OpenCode {
     pub async fn read_conversation(
@@ -16,21 +12,10 @@ impl OpenCode {
         before: Option<String>,
         after: Option<String>,
     ) -> ReadResult<ConversationPage> {
-        let path = self
-            .db_path
-            .clone()
-            .ok_or("Set OPENCODE_DB_PATH to the OpenCode SQLite database path")?;
-
-        tokio::task::spawn_blocking(move || {
-            read_conversation(
-                &path,
-                &session_id,
-                limit,
-                before.as_deref(),
-                after.as_deref(),
-            )
+        self.with_connection(move |db| {
+            read_conversation(db, &session_id, limit, before.as_deref(), after.as_deref())
         })
-        .await?
+        .await
     }
 }
 
@@ -69,19 +54,12 @@ enum Content {
 }
 
 fn read_conversation(
-    path: &Path,
+    db: &mut Connection,
     session_id: &str,
     limit: u16,
     before: Option<&str>,
     after: Option<&str>,
 ) -> ReadResult<ConversationPage> {
-    let mut db =
-        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|error| {
-            format!(
-                "Cannot open OpenCode database at {}: {error}",
-                path.display()
-            )
-        })?;
     let db = db.transaction()?;
     let session = db
         .query_row(
