@@ -7,6 +7,7 @@ use super::{
     messages::{MESSAGE_COLUMNS, Message, MessageRow, Session, decode_messages, read_session},
 };
 
+// Legacy compatibility for transcripts tagged by chatgpt-to-opencode.py.
 const CHATGPT_IMPORT: &str = "json_type(data, '$.metadata.chatgpt') IS 'object'";
 
 #[derive(Serialize, JsonSchema)]
