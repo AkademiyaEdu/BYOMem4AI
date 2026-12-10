@@ -23,15 +23,19 @@ struct ReadConversationArgs {
     /// Only return messages newer than this message ID in the same session.
     #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
     after: Option<String>,
+    /// Include tool calls with their inputs, text outputs, and errors. Defaults to false.
+    #[serde(default)]
+    include_tools: bool,
 }
 
 #[tool_router(router = read_conversation_router, vis = "pub")]
 impl McpServer {
     #[tool(
         description = "Read original user and assistant messages from an OpenCode session in \
-        chronological order, with text and tool summaries. With no bounds, return the latest \
-        page. Bounds are exclusive message IDs. To page through an interval, keep before and set \
-        after to the returned newer cursor until it is omitted. Use older as before to page back."
+        chronological order. By default, tool calls and tool-only messages are omitted. Set \
+        include_tools to include tool details. With no bounds, return the latest page. Bounds \
+        are exclusive message IDs. To page through an interval, keep before and include_tools \
+        unchanged and set after to newer until it is omitted. Use older as before to page back."
     )]
     async fn read_conversation(
         &self,
@@ -48,6 +52,7 @@ impl McpServer {
                 args.limit,
                 args.before.as_deref(),
                 args.after.as_deref(),
+                args.include_tools,
             )
             .await
             .map(Json)
