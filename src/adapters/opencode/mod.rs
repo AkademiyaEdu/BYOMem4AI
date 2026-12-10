@@ -1,14 +1,17 @@
 mod conversation;
+mod messages;
 mod parts;
+mod turn;
 
 use std::{env, error::Error};
 
 use sqlx::{
-    SqlitePool,
+    Sqlite, SqlitePool, Transaction,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
 pub use conversation::ConversationPage;
+pub use turn::ConversationTurn;
 
 type ReadResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -30,5 +33,20 @@ impl OpenCode {
                     .connect_lazy_with(options)
             });
         Self { pool }
+    }
+
+    async fn begin_read(&self) -> ReadResult<Transaction<'static, Sqlite>> {
+        let pool = self
+            .pool
+            .as_ref()
+            .ok_or("Set OPENCODE_DB_PATH to the OpenCode SQLite database path")?;
+        let db = pool.begin().await.map_err(|error| {
+            let options = pool.connect_options();
+            format!(
+                "Cannot start OpenCode read at {}: {error}",
+                options.get_filename().display()
+            )
+        })?;
+        Ok(db)
     }
 }
