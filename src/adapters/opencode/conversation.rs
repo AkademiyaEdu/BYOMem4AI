@@ -64,7 +64,12 @@ pub struct ConversationPage {
 struct Session {
     source: &'static str,
     id: String,
+    #[schemars(schema_with = "nullable_title")]
     title: Option<String>,
+}
+
+fn nullable_title(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "anyOf": [{ "type": "string" }, { "type": "null" }] })
 }
 
 #[derive(Serialize, JsonSchema)]
