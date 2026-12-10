@@ -1,4 +1,4 @@
-use std::{error::Error, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, error::Error, sync::Arc};
 
 use axum::Router;
 use rmcp::{
@@ -14,18 +14,46 @@ use rmcp::{
 };
 use tokio::net::TcpListener;
 
-use crate::{adapters::opencode::OpenCode, config::HttpConfig};
+use crate::{
+    adapters::opencode::OpenCode,
+    config::{HttpConfig, SourceConfig},
+};
 
 #[derive(Clone)]
 pub struct McpServer {
-    pub opencode: OpenCode,
+    sources: Arc<BTreeMap<String, OpenCode>>,
 }
 
 impl McpServer {
-    pub fn new(opencode_db_path: Option<PathBuf>) -> Self {
+    pub fn new(sources: BTreeMap<String, SourceConfig>) -> Self {
+        let sources = sources
+            .into_iter()
+            .map(|(name, source)| {
+                let SourceConfig::OpenCode { db_path } = source;
+                let adapter = OpenCode::new(name.clone(), db_path);
+                (name, adapter)
+            })
+            .collect();
         Self {
-            opencode: OpenCode::new(opencode_db_path),
+            sources: Arc::new(sources),
         }
+    }
+
+    pub fn source(&self, name: &str) -> Result<&OpenCode, String> {
+        if self.sources.is_empty() {
+            return Err(
+                "No memory sources configured. Set sources in YAML or OPENCODE_DB_PATH".into(),
+            );
+        }
+        self.sources.get(name).ok_or_else(|| {
+            let available = self
+                .sources
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("Unknown memory source {name:?}; configured sources: {available}")
+        })
     }
 
     pub async fn serve_stdio(self) -> Result<(), Box<dyn Error>> {

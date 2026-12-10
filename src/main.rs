@@ -11,7 +11,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(config) = Config::load()? else {
         return Ok(());
     };
-    let server = McpServer::new(config.opencode_db_path);
+    let server = McpServer::new(config.sources);
     match config.http {
         Some(http) => server.serve_http(http).await?,
         None => server.serve_stdio().await?,

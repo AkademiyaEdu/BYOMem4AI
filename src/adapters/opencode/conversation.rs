@@ -30,7 +30,7 @@ impl OpenCode {
         after: Option<&str>,
     ) -> ReadResult<ConversationPage> {
         let mut db = self.begin_read().await?;
-        let page = read_page(&mut db, session_id, limit, before, after).await?;
+        let page = read_page(&mut db, &self.source, session_id, limit, before, after).await?;
         db.commit().await?;
         Ok(page)
     }
@@ -50,12 +50,13 @@ pub struct ConversationPage {
 
 async fn read_page(
     db: &mut SqliteConnection,
+    source: &str,
     session_id: &str,
     limit: u16,
     before: Option<&str>,
     after: Option<&str>,
 ) -> ReadResult<ConversationPage> {
-    let session = read_session(db, session_id).await?;
+    let session = read_session(db, source, session_id).await?;
 
     let upper = match before {
         Some(id) => anchor_seq(db, session_id, "before", id).await?,

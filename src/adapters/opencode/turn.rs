@@ -28,7 +28,7 @@ impl OpenCode {
         message_id: &str,
     ) -> ReadResult<ConversationTurn> {
         let mut db = self.begin_read().await?;
-        let session = read_session(&mut db, session_id).await?;
+        let session = read_session(&mut db, &self.source, session_id).await?;
         let seq: i64 = query_scalar(
             "SELECT seq FROM session_message
              WHERE session_id = ?1 AND id = ?2 AND type IN ('user', 'assistant')",
