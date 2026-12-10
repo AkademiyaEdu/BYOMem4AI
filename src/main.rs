@@ -1,18 +1,20 @@
 mod adapters;
+mod config;
 mod server;
 mod tools;
 
-use adapters::opencode::OpenCode;
-use rmcp::{ServiceExt, transport::stdio};
+use config::Config;
 use server::McpServer;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let server = McpServer {
-        opencode: OpenCode::from_env(),
+    let Some(config) = Config::load()? else {
+        return Ok(());
+    };
+    let server = McpServer::new(config.opencode_db_path);
+    match config.http {
+        Some(http) => server.serve_http(http).await?,
+        None => server.serve_stdio().await?,
     }
-    .serve(stdio())
-    .await?;
-    server.waiting().await?;
     Ok(())
 }

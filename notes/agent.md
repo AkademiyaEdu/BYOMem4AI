@@ -5,6 +5,7 @@ Start changes from a branch based on `main`. Commit and push the branch, then op
 ## Source layout
 
 - `src/main.rs`: process entry point and startup.
+- `src/config.rs`: YAML configuration and command-line loading.
 - `src/server.rs`: MCP server type, capabilities, and protocol handlers.
 - `src/adapters/`: source-specific configuration and data access, one module per source.
 - `src/tools/`: MCP tool definitions, argument types, and implementations. Name each file after its tool and register its router in `mod.rs`.
