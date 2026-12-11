@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, error::Error, sync::Arc};
 use axum::Router;
 use rmcp::{
     ServerHandler, ServiceExt,
+    handler::server::router::tool::ToolRouter,
     model::{Implementation, ServerCapabilities, ServerConfig},
     tool_handler,
     transport::{
@@ -24,6 +25,7 @@ use crate::{
 pub struct McpServer {
     sources: Arc<BTreeMap<String, OpenCode>>,
     memory: Option<Memory>,
+    tool_router: Arc<ToolRouter<Self>>,
 }
 
 impl McpServer {
@@ -38,6 +40,7 @@ impl McpServer {
             .collect();
         Self {
             sources: Arc::new(sources),
+            tool_router: Arc::new(Self::tool_router(memory.is_some())),
             memory,
         }
     }
@@ -100,7 +103,7 @@ impl McpServer {
     }
 }
 
-#[tool_handler(router = self.tool_router())]
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

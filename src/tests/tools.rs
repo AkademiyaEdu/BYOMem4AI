@@ -1,6 +1,6 @@
 use rmcp::schemars;
 
-use crate::tools::update_memory::UpdateMemoryArgs;
+use crate::tools::memory::UpdateMemoryArgs;
 
 #[test]
 fn omitting_a_field_does_not_clear_it() {
