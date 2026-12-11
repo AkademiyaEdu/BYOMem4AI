@@ -1,7 +1,6 @@
 mod create_memory;
 mod delete_memory;
 mod get_turn;
-mod hello;
 mod list_memory;
 mod move_memory;
 mod read_conversation;
@@ -17,8 +16,7 @@ use crate::server::McpServer;
 
 impl McpServer {
     pub fn tool_router(&self) -> ToolRouter<Self> {
-        let tools =
-            Self::hello_router() + Self::read_conversation_router() + Self::get_turn_router();
+        let tools = Self::read_conversation_router() + Self::get_turn_router();
         if self.memory().is_err() {
             return tools;
         }
