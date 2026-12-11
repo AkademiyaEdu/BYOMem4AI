@@ -14,7 +14,14 @@ use serde::Deserialize;
 pub struct Config {
     #[serde(default)]
     pub sources: BTreeMap<String, SourceConfig>,
+    pub memory: Option<MemoryConfig>,
     pub http: Option<HttpConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryConfig {
+    pub database_url: String,
 }
 
 #[derive(Deserialize)]

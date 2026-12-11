@@ -1,5 +1,6 @@
 mod adapters;
 mod config;
+mod memory;
 mod server;
 mod tools;
 
@@ -11,7 +12,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(config) = Config::load()? else {
         return Ok(());
     };
-    let server = McpServer::new(config.sources);
+    let memory = match config.memory {
+        Some(memory) => Some(memory::Memory::connect(&memory.database_url).await?),
+        None => None,
+    };
+    let server = McpServer::new(config.sources, memory);
     match config.http {
         Some(http) => server.serve_http(http).await?,
         None => server.serve_stdio().await?,
