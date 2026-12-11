@@ -5,6 +5,7 @@ mod server;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod types;
 
 use config::Config;
 use server::McpServer;

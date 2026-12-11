@@ -1,44 +1,11 @@
 use rmcp::{
     handler::server::wrapper::{Json, Parameters},
     model::CallToolResult,
-    schemars, tool, tool_router,
+    tool, tool_router,
 };
-use serde::Deserialize;
 
 use super::tool_error;
-use crate::{
-    adapters::opencode::{ConversationPage, ConversationTurn},
-    server::McpServer,
-};
-
-const MAX_MESSAGES: u16 = 50;
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct ReadConversationArgs {
-    /// Configured memory source ID (for example, opencode-main).
-    source: String,
-    /// The OpenCode session ID (ses_...).
-    session_id: String,
-    /// Maximum number of messages, counting each user or assistant message separately.
-    #[schemars(range(min = 1, max = MAX_MESSAGES))]
-    limit: u16,
-    /// Only return messages older than this message ID in the same session.
-    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
-    before: Option<String>,
-    /// Only return messages newer than this message ID in the same session.
-    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
-    after: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct GetTurnArgs {
-    /// Configured memory source ID (for example, opencode-main).
-    source: String,
-    /// The OpenCode session ID (ses_...).
-    session_id: String,
-    /// Any user or assistant message ID (msg_...) in the target turn.
-    message_id: String,
-}
+use crate::{server::McpServer, types::conversation::*};
 
 #[tool_router(router = conversation_router, vis = "pub")]
 impl McpServer {

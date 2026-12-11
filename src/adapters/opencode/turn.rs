@@ -1,25 +1,10 @@
-use rmcp::schemars::{self, JsonSchema};
-use serde::Serialize;
 use sqlx::{AssertSqlSafe, query_as, query_scalar};
 
 use super::{
     OpenCode, ReadResult,
-    messages::{MESSAGE_COLUMNS, Message, MessageRow, Session, decode_messages, read_session},
+    messages::{MESSAGE_COLUMNS, MessageRow, decode_messages, read_session},
 };
-
-#[derive(Serialize, JsonSchema)]
-pub struct ConversationTurn {
-    session: Session,
-    turn: Turn,
-    messages: Vec<Message>,
-}
-
-#[derive(Serialize, JsonSchema)]
-struct Turn {
-    boundary: &'static str,
-    /// The recorded idle outcome, or "open" if the turn has no closing marker.
-    status: String,
-}
+use crate::types::conversation::{ConversationTurn, Turn};
 
 impl OpenCode {
     pub async fn get_turn(

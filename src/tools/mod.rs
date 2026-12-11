@@ -1,5 +1,5 @@
 mod conversation;
-pub mod memory;
+mod memory;
 
 use rmcp::{
     handler::server::router::tool::ToolRouter,

@@ -1,0 +1,99 @@
+use rmcp::schemars::{self, JsonSchema};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use super::nullable_string;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListMemoryArgs {
+    /// Parent path, e.g. project/BYOMem4AI. Defaults to the root (/).
+    #[serde(default = "root")]
+    pub path: String,
+    /// Number of child levels to show. Defaults to 2.
+    #[serde(default = "default_depth")]
+    #[schemars(range(min = 1))]
+    pub depth: i32,
+}
+
+fn root() -> String {
+    "/".into()
+}
+
+fn default_depth() -> i32 {
+    2
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadMemoryArgs {
+    /// Full paths without directory brackets, e.g. ["project/BYOMem4AI", "user/preferences"].
+    #[schemars(length(min = 1))]
+    pub paths: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateMemoryArgs {
+    /// Full new path, e.g. project/BYOMem4AI. Names of the form [name] or __name__ are reserved.
+    pub path: String,
+    /// Short description for list_memory.
+    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// Markdown body. Omit to create a node without a body.
+    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateMemoryArgs {
+    pub path: String,
+    /// New summary, or null to remove the summary.
+    #[serde(default, deserialize_with = "provided")]
+    #[schemars(
+        schema_with = "nullable_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub summary: Option<Option<String>>,
+    /// Full replacement Markdown body, or null to remove the body.
+    #[serde(default, deserialize_with = "provided")]
+    #[schemars(
+        schema_with = "nullable_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub content: Option<Option<String>>,
+}
+
+fn provided<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(value).map(Some)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveMemoryArgs {
+    /// Current full path.
+    pub path: String,
+    /// New full path, including the desired node name.
+    pub destination: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteMemoryArgs {
+    pub path: String,
+    /// Set true to also delete all descendants. Defaults to false.
+    #[serde(default)]
+    pub recursive: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Memories {
+    pub memories: Vec<Body>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Body {
+    pub path: String,
+    #[schemars(schema_with = "nullable_string")]
+    pub content: Option<String>,
+}

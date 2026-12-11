@@ -1,11 +1,10 @@
-use rmcp::schemars::{self, JsonSchema};
-use serde::Serialize;
 use sqlx::{AssertSqlSafe, SqliteConnection, query_as, query_scalar};
 
 use super::{
     OpenCode, ReadResult,
-    messages::{MESSAGE_COLUMNS, Message, MessageRow, Session, decode_messages, read_session},
+    messages::{MESSAGE_COLUMNS, MessageRow, decode_messages, read_session},
 };
+use crate::types::conversation::ConversationPage;
 
 // Apply the same text-only filter to page rows and cursor lookups.
 const VISIBLE_MESSAGES: &str = "(
@@ -34,18 +33,6 @@ impl OpenCode {
         db.commit().await?;
         Ok(page)
     }
-}
-
-#[derive(Serialize, JsonSchema)]
-pub struct ConversationPage {
-    session: Session,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String", default)]
-    older: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String", default)]
-    newer: Option<String>,
-    messages: Vec<Message>,
 }
 
 async fn read_page(

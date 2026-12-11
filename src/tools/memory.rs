@@ -1,98 +1,11 @@
 use rmcp::{
     handler::server::wrapper::{Json, Parameters},
     model::CallToolResult,
-    schemars, tool, tool_router,
+    tool, tool_router,
 };
-use serde::{Deserialize, Deserializer};
 
 use super::{tool_error, tool_success};
-use crate::{
-    memory::{Memories, nullable_string},
-    server::McpServer,
-};
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ListMemoryArgs {
-    /// Parent path, e.g. project/BYOMem4AI. Defaults to the root (/).
-    #[serde(default = "root")]
-    path: String,
-    /// Number of child levels to show. Defaults to 2.
-    #[serde(default = "default_depth")]
-    #[schemars(range(min = 1))]
-    depth: i32,
-}
-
-fn root() -> String {
-    "/".into()
-}
-
-fn default_depth() -> i32 {
-    2
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ReadMemoryArgs {
-    /// Full paths without directory brackets, e.g. ["project/BYOMem4AI", "user/preferences"].
-    #[schemars(length(min = 1))]
-    paths: Vec<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct CreateMemoryArgs {
-    /// Full new path, e.g. project/BYOMem4AI. Names of the form [name] or __name__ are reserved.
-    path: String,
-    /// Short description for list_memory.
-    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
-    summary: Option<String>,
-    /// Markdown body. Omit to create a node without a body.
-    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
-    content: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateMemoryArgs {
-    path: String,
-    /// New summary, or null to remove the summary.
-    #[serde(default, deserialize_with = "provided")]
-    #[schemars(
-        schema_with = "nullable_string",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub summary: Option<Option<String>>,
-    /// Full replacement Markdown body, or null to remove the body.
-    #[serde(default, deserialize_with = "provided")]
-    #[schemars(
-        schema_with = "nullable_string",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub content: Option<Option<String>>,
-}
-
-fn provided<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(value).map(Some)
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct MoveMemoryArgs {
-    /// Current full path.
-    path: String,
-    /// New full path, including the desired node name.
-    destination: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct DeleteMemoryArgs {
-    path: String,
-    /// Set true to also delete all descendants. Defaults to false.
-    #[serde(default)]
-    recursive: bool,
-}
+use crate::{server::McpServer, types::memory::*};
 
 #[tool_router(router = memory_router, vis = "pub")]
 impl McpServer {

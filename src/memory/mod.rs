@@ -3,14 +3,7 @@ mod write;
 
 use std::error::Error;
 
-use rmcp::schemars;
 use sqlx::{PgConnection, PgPool};
-
-pub use read::Memories;
-
-pub fn nullable_string(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({ "anyOf": [{ "type": "string" }, { "type": "null" }] })
-}
 
 type MemoryResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 

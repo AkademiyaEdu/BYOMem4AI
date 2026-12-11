@@ -1,39 +1,9 @@
-use rmcp::schemars::{self, JsonSchema};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use sqlx::{SqliteConnection, query_as};
 
 use super::ReadResult;
-
-#[derive(Serialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum Content {
-    Text {
-        text: String,
-    },
-    Tool {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(with = "String", default)]
-        call_id: Option<String>,
-        name: String,
-        status: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(with = "ToolInput", default)]
-        input: Option<ToolInput>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        output: Vec<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        #[schemars(with = "Map<String, Value>", default)]
-        error: Option<Map<String, Value>>,
-    },
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(untagged)]
-pub enum ToolInput {
-    Arguments(Map<String, Value>),
-    Streaming(String),
-}
+use crate::types::conversation::{Content, ToolInput};
 
 #[derive(Deserialize)]
 struct StoredTool {
