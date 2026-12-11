@@ -52,8 +52,9 @@ and children. Empty segments, `[name]` and `__name__` are reserved.
 
 ## Tests
 
-`cargo test` runs without a database. To include the isolated PostgreSQL
-tests, use a test server with permission to create databases:
+`cargo test` runs without a database. The integration tests in `tests/memory.rs`
+start the compiled server over stdio, each with its own empty PostgreSQL database.
+To include them, use a test server with permission to create databases:
 
 ```sh
 DATABASE_URL=postgresql://localhost/postgres cargo test -- --include-ignored
