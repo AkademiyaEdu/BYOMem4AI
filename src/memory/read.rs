@@ -1,23 +1,10 @@
 use std::collections::HashMap;
 
-use rmcp::schemars::{self, JsonSchema};
-use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::FromRow;
 
 use super::{Memory, MemoryResult, node_path, resolve};
-
-#[derive(Serialize, JsonSchema)]
-pub struct Memories {
-    memories: Vec<Body>,
-}
-
-#[derive(Serialize, JsonSchema)]
-struct Body {
-    path: String,
-    #[schemars(schema_with = "super::nullable_string")]
-    content: Option<String>,
-}
+use crate::types::memory::{Body, Memories};
 
 #[derive(FromRow)]
 struct Entry {

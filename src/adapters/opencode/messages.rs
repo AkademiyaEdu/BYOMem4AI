@@ -1,11 +1,7 @@
-use rmcp::schemars::{self, JsonSchema};
-use serde::Serialize;
 use sqlx::{SqliteConnection, query_as};
 
-use super::{
-    ReadResult,
-    parts::{Content, read_parts},
-};
+use super::{ReadResult, parts::read_parts};
+use crate::types::conversation::{Content, Message, Session};
 
 pub const MESSAGE_COLUMNS: &str =
     "id, type, strftime('%Y-%m-%dT%H:%M:%fZ', time_created / 1000.0, 'unixepoch'),
@@ -13,26 +9,6 @@ pub const MESSAGE_COLUMNS: &str =
                ELSE json_extract(data, '$.content') END";
 
 pub type MessageRow = (String, String, String, Option<String>);
-
-#[derive(Serialize, JsonSchema)]
-pub struct Session {
-    source: String,
-    id: String,
-    #[schemars(schema_with = "nullable_title")]
-    title: Option<String>,
-}
-
-fn nullable_title(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({ "anyOf": [{ "type": "string" }, { "type": "null" }] })
-}
-
-#[derive(Serialize, JsonSchema)]
-pub struct Message {
-    pub id: String,
-    role: String,
-    time: String,
-    contents: Vec<Content>,
-}
 
 pub async fn read_session(
     db: &mut SqliteConnection,

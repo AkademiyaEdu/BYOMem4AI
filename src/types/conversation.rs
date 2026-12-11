@@ -1,0 +1,106 @@
+use rmcp::schemars::{self, JsonSchema};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::nullable_string;
+
+pub const MAX_MESSAGES: u16 = 50;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ReadConversationArgs {
+    /// Configured memory source ID (for example, opencode-main).
+    pub source: String,
+    /// The OpenCode session ID (ses_...).
+    pub session_id: String,
+    /// Maximum number of messages, counting each user or assistant message separately.
+    #[schemars(range(min = 1, max = MAX_MESSAGES))]
+    pub limit: u16,
+    /// Only return messages older than this message ID in the same session.
+    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Only return messages newer than this message ID in the same session.
+    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct GetTurnArgs {
+    /// Configured memory source ID (for example, opencode-main).
+    pub source: String,
+    /// The OpenCode session ID (ses_...).
+    pub session_id: String,
+    /// Any user or assistant message ID (msg_...) in the target turn.
+    pub message_id: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ConversationPage {
+    pub session: Session,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String", default)]
+    pub older: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String", default)]
+    pub newer: Option<String>,
+    pub messages: Vec<Message>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct ConversationTurn {
+    pub session: Session,
+    pub turn: Turn,
+    pub messages: Vec<Message>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Session {
+    pub source: String,
+    pub id: String,
+    #[schemars(schema_with = "nullable_string")]
+    pub title: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Turn {
+    pub boundary: &'static str,
+    /// The recorded idle outcome, or "open" if the turn has no closing marker.
+    pub status: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Message {
+    pub id: String,
+    pub role: String,
+    pub time: String,
+    pub contents: Vec<Content>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Content {
+    Text {
+        text: String,
+    },
+    Tool {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String", default)]
+        call_id: Option<String>,
+        name: String,
+        status: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "ToolInput", default)]
+        input: Option<ToolInput>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        output: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Map<String, Value>", default)]
+        error: Option<Map<String, Value>>,
+    },
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ToolInput {
+    Arguments(Map<String, Value>),
+    Streaming(String),
+}
