@@ -17,15 +17,17 @@ use tokio::net::TcpListener;
 use crate::{
     adapters::opencode::OpenCode,
     config::{HttpConfig, SourceConfig},
+    memory::Memory,
 };
 
 #[derive(Clone)]
 pub struct McpServer {
     sources: Arc<BTreeMap<String, OpenCode>>,
+    memory: Option<Memory>,
 }
 
 impl McpServer {
-    pub fn new(sources: BTreeMap<String, SourceConfig>) -> Self {
+    pub fn new(sources: BTreeMap<String, SourceConfig>, memory: Option<Memory>) -> Self {
         let sources = sources
             .into_iter()
             .map(|(name, source)| {
@@ -36,7 +38,14 @@ impl McpServer {
             .collect();
         Self {
             sources: Arc::new(sources),
+            memory,
         }
+    }
+
+    pub fn memory(&self) -> Result<&Memory, &'static str> {
+        self.memory
+            .as_ref()
+            .ok_or("Set memory.database_url in YAML to enable long-term memory")
     }
 
     pub fn source(&self, name: &str) -> Result<&OpenCode, String> {
@@ -91,7 +100,7 @@ impl McpServer {
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = self.tool_router())]
 impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
