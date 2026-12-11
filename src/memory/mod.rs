@@ -1,6 +1,4 @@
 mod read;
-#[cfg(test)]
-mod tests;
 mod write;
 
 use std::error::Error;
@@ -30,7 +28,7 @@ impl Memory {
 }
 
 // The virtual root "/" is only accepted by list_memory.
-fn node_path(path: &str) -> MemoryResult<&str> {
+pub fn node_path(path: &str) -> MemoryResult<&str> {
     let path = path.strip_prefix('/').unwrap_or(path);
     for name in path.split('/') {
         if name.trim().is_empty()

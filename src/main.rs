@@ -2,6 +2,8 @@ mod adapters;
 mod config;
 mod memory;
 mod server;
+#[cfg(test)]
+mod tests;
 mod tools;
 
 use config::Config;

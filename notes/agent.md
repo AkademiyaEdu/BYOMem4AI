@@ -9,3 +9,7 @@ Start changes from a branch based on `main`. Commit and push the branch, then op
 - `src/server.rs`: MCP server type, capabilities, and protocol handlers.
 - `src/adapters/`: source-specific configuration and data access, one module per source.
 - `src/tools/`: MCP tool definitions, argument types, and implementations. Name each file after its tool and register its router in `mod.rs`.
+- `src/tests/`: unit tests for internal logic, included from `main.rs` with `#[cfg(test)]`.
+- `tests/`: integration tests for externally visible behavior. Run the binary and exercise the MCP interface.
+
+Keep module-local items private. Use plain `pub` for cross-module access, including unit tests.

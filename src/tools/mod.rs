@@ -6,7 +6,7 @@ mod list_memory;
 mod move_memory;
 mod read_conversation;
 mod read_memory;
-mod update_memory;
+pub mod update_memory;
 
 use rmcp::{
     handler::server::router::tool::ToolRouter,
