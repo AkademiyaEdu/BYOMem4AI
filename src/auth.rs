@@ -82,6 +82,8 @@ async fn authorize(
 ) -> Response {
     let valid = bearer_token(request.headers()).is_some_and(|token| {
         let digest = Sha256::digest(token.as_bytes());
+        // Compare each hash in constant time and combine the results without
+        // short-circuiting. `any()` could reveal which token matched by timing.
         let mut matched = Choice::from(0);
         for hash in hashes.iter() {
             matched |= hash.ct_eq(digest.as_slice());
