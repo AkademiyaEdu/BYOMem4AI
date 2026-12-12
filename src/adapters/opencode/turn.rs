@@ -16,7 +16,7 @@ impl OpenCode {
         let session = read_session(&mut db, &self.source, session_id).await?;
         let seq: i64 = query_scalar(
             "SELECT seq FROM session_message
-             WHERE session_id = ?1 AND id = ?2 AND type IN ('user', 'assistant')",
+             WHERE session_id = $1 AND id = $2 AND type IN ('user', 'assistant')",
         )
         .bind(session_id)
         .bind(message_id)
@@ -28,7 +28,7 @@ impl OpenCode {
 
         let start_seq = query_scalar(
             "SELECT seq FROM session_message
-             WHERE session_id = ?1 AND type = 'idle' AND seq < ?2
+             WHERE session_id = $1 AND type = 'idle' AND seq < $2
              ORDER BY seq DESC LIMIT 1",
         )
         .bind(session_id)
@@ -38,7 +38,7 @@ impl OpenCode {
         .unwrap_or(i64::MIN);
         let next_idle = query_as(
             "SELECT seq, json_extract(data, '$.outcome') FROM session_message
-             WHERE session_id = ?1 AND type = 'idle' AND seq > ?2
+             WHERE session_id = $1 AND type = 'idle' AND seq > $2
              ORDER BY seq LIMIT 1",
         )
         .bind(session_id)
@@ -49,7 +49,7 @@ impl OpenCode {
 
         let messages_sql = format!(
             "SELECT {MESSAGE_COLUMNS} FROM session_message
-             WHERE session_id = ?1 AND seq > ?2 AND seq < ?3
+             WHERE session_id = $1 AND seq > $2 AND seq < $3
                AND type IN ('user', 'assistant')
              ORDER BY seq"
         );

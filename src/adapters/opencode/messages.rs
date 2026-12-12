@@ -15,7 +15,7 @@ pub async fn read_session(
     source: &str,
     session_id: &str,
 ) -> ReadResult<Session> {
-    let (id, title) = query_as("SELECT id, title FROM session_v2 WHERE id = ?1")
+    let (id, title) = query_as("SELECT id, title FROM session_v2 WHERE id = $1")
         .bind(session_id)
         .fetch_optional(db)
         .await?
