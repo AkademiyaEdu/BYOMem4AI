@@ -2,6 +2,7 @@ mod adapters;
 mod auth;
 mod config;
 mod memory;
+mod search;
 mod server;
 #[cfg(test)]
 mod tests;
@@ -20,7 +21,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(memory) => Some(memory::Memory::connect(&memory.database_url).await?),
         None => None,
     };
-    let server = McpServer::new(config.sources, memory);
+    let server = McpServer::new(config.sources, memory, config.search)?;
     match config.http {
         Some(http) => server.serve_http(http).await?,
         None => server.serve_stdio().await?,

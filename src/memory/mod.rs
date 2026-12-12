@@ -1,3 +1,4 @@
+mod index;
 mod read;
 mod write;
 
@@ -9,7 +10,7 @@ type MemoryResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Clone)]
 pub struct Memory {
-    pool: PgPool,
+    pub pool: PgPool,
 }
 
 impl Memory {
