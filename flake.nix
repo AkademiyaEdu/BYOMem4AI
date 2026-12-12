@@ -19,6 +19,7 @@
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = with pkgs; [ pkg-config ];
+          buildInputs = [ pkgs.sqlite ];
         };
         apps.default = utils.lib.mkApp { drv = packages.default; };
 
