@@ -14,3 +14,5 @@ Start changes from a branch based on `main`. Commit and push the branch, then op
 - `tests/`: integration tests for externally visible behavior. Run the binary and exercise the MCP interface.
 
 Keep module-local items private. Use plain `pub` for cross-module access, including unit tests.
+
+Use `$1`, `$2`, … for SQLx bind parameters in both SQLite and PostgreSQL queries.

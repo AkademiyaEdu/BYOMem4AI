@@ -61,8 +61,8 @@ async fn read_page(
     let page_sql = format!(
         "SELECT {MESSAGE_COLUMNS}
          FROM session_message AS m
-         WHERE session_id = ?1 AND seq > ?2 AND seq < ?3 AND {VISIBLE_MESSAGES}
-         ORDER BY seq {order} LIMIT ?4"
+         WHERE session_id = $1 AND seq > $2 AND seq < $3 AND {VISIBLE_MESSAGES}
+         ORDER BY seq {order} LIMIT $4"
     );
     let mut rows = query_as::<_, MessageRow>(AssertSqlSafe(page_sql))
         .bind(session_id)
@@ -113,7 +113,7 @@ async fn anchor_seq(
     name: &str,
     id: &str,
 ) -> ReadResult<i64> {
-    query_scalar("SELECT seq FROM session_message WHERE session_id = ?1 AND id = ?2")
+    query_scalar("SELECT seq FROM session_message WHERE session_id = $1 AND id = $2")
         .bind(session_id)
         .bind(id)
         .fetch_optional(db)
@@ -130,7 +130,7 @@ async fn has_messages(
     let sql = format!(
         "SELECT EXISTS(
             SELECT 1 FROM session_message AS m
-            WHERE session_id = ?1 AND seq BETWEEN ?2 AND ?3 AND {VISIBLE_MESSAGES}
+            WHERE session_id = $1 AND seq BETWEEN $2 AND $3 AND {VISIBLE_MESSAGES}
          )"
     );
     query_scalar(AssertSqlSafe(sql))

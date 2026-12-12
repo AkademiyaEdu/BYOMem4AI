@@ -40,12 +40,12 @@ pub async fn read_parts(
     // OpenCode reads split parts by ordinal, followed by any older inline content.
     let parts = query_as::<_, (String, String)>(
         "WITH parts AS (
-             SELECT 0 AS storage, ordinal, type, data FROM session_part WHERE message_id = ?1
+             SELECT 0 AS storage, ordinal, type, data FROM session_part WHERE message_id = $1
              UNION ALL
-             SELECT 1, key, json_extract(value, '$.type'), value FROM json_each(?2)
+             SELECT 1, key, json_extract(value, '$.type'), value FROM json_each($2)
          )
          SELECT type, CASE type WHEN 'text' THEN json_extract(data, '$.text') ELSE data END
-         FROM parts WHERE type = 'text' OR (?3 AND type = 'tool')
+         FROM parts WHERE type = 'text' OR ($3 AND type = 'tool')
          ORDER BY storage, ordinal",
     )
     .bind(id)
