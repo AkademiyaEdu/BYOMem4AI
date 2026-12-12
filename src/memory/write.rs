@@ -25,11 +25,16 @@ fn write_error(error: sqlx::Error, path: &str) -> Box<dyn std::error::Error + Se
 impl Memory {
     // Keep path resolution and changes to the tree atomic, including across
     // multiple server processes pointing at the same database.
-    async fn begin_tree_change(&self) -> MemoryResult<Transaction<'static, Postgres>> {
-        Ok(self
+    async fn begin_write(&self) -> MemoryResult<Transaction<'static, Postgres>> {
+        let mut db = self
             .pool
-            .begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE")
-            .await?)
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        // Lock in a separate statement so path lookups see the previous writer's commit.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('byomem4ai:memory', 0))")
+            .execute(&mut *db)
+            .await?;
+        Ok(db)
     }
 
     pub async fn create(
@@ -39,7 +44,7 @@ impl Memory {
         content: Option<String>,
     ) -> MemoryResult<()> {
         let path = node_path(path)?;
-        let mut db = self.begin_tree_change().await?;
+        let mut db = self.begin_write().await?;
         let (parent, name) = destination(&mut db, path).await?;
         sqlx::query(
             "INSERT INTO memory (parent_id, name, summary, content) VALUES ($1, $2, $3, $4)",
@@ -67,6 +72,7 @@ impl Memory {
         if summary.is_none() && content.is_none() {
             return Err("Provide summary or content to update".into());
         }
+        let mut db = self.begin_write().await?;
         let result = sqlx::query(
             "UPDATE memory SET summary = CASE WHEN $2 THEN $3 ELSE summary END,
                                content = CASE WHEN $4 THEN $5 ELSE content END,
@@ -78,11 +84,12 @@ impl Memory {
         .bind(summary.flatten())
         .bind(content.is_some())
         .bind(content.flatten())
-        .execute(&self.pool)
+        .execute(&mut *db)
         .await?;
         if result.rows_affected() == 0 {
             return Err(format!("Memory not found: {path}").into());
         }
+        db.commit().await?;
         Ok(())
     }
 
@@ -96,7 +103,7 @@ impl Memory {
         {
             return Err("Cannot move a memory onto itself or into its own subtree".into());
         }
-        let mut db = self.begin_tree_change().await?;
+        let mut db = self.begin_write().await?;
         let id = resolve(&mut db, path).await?;
         let (parent, name) = destination(&mut db, target).await?;
         sqlx::query(
@@ -114,7 +121,7 @@ impl Memory {
 
     pub async fn delete(&self, path: &str, recursive: bool) -> MemoryResult<u64> {
         let path = node_path(path)?;
-        let mut db = self.begin_tree_change().await?;
+        let mut db = self.begin_write().await?;
         let id = resolve(&mut db, path).await?;
         let result = sqlx::query(
             "WITH RECURSIVE subtree(id) AS (
