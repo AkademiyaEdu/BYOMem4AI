@@ -18,19 +18,25 @@ use tokio::{net::TcpListener, task::JoinSet};
 use crate::{
     adapters::opencode::OpenCode,
     auth,
-    config::{HttpConfig, SourceConfig},
+    config::{HttpConfig, SearchConfig, SourceConfig},
     memory::Memory,
+    search::Search,
 };
 
 #[derive(Clone)]
 pub struct McpServer {
     sources: Arc<BTreeMap<String, OpenCode>>,
     memory: Option<Memory>,
+    pub search: Option<Arc<Search>>,
     tool_router: Arc<ToolRouter<Self>>,
 }
 
 impl McpServer {
-    pub fn new(sources: BTreeMap<String, SourceConfig>, memory: Option<Memory>) -> Self {
+    pub fn new(
+        sources: BTreeMap<String, SourceConfig>,
+        memory: Option<Memory>,
+        search: Option<SearchConfig>,
+    ) -> Result<Self, Box<dyn Error>> {
         let sources = sources
             .into_iter()
             .map(|(name, source)| {
@@ -38,12 +44,23 @@ impl McpServer {
                 let adapter = OpenCode::new(name.clone(), db_path);
                 (name, adapter)
             })
-            .collect();
-        Self {
-            sources: Arc::new(sources),
-            tool_router: Arc::new(Self::tool_router(memory.is_some())),
+            .collect::<BTreeMap<_, _>>();
+        let sources = Arc::new(sources);
+        let search = match search {
+            Some(config) => {
+                let store = memory
+                    .as_ref()
+                    .ok_or("search requires memory.database_url")?;
+                Some(Search::start(config, store, sources.clone())?)
+            }
+            None => None,
+        };
+        Ok(Self {
+            sources,
+            tool_router: Arc::new(Self::tool_router(memory.is_some(), search.is_some())),
             memory,
-        }
+            search,
+        })
     }
 
     pub fn memory(&self) -> Result<&Memory, &'static str> {

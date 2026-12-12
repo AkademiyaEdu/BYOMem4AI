@@ -1,5 +1,6 @@
 pub mod conversation;
 pub mod memory;
+pub mod search;
 
 use rmcp::schemars;
 
