@@ -36,7 +36,7 @@ pub enum SourceConfig {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HttpConfig {
-    pub listen: SocketAddr,
+    pub listen: Vec<SocketAddr>,
     pub allowed_hosts: Vec<String>,
     pub auth: AuthConfig,
 }
@@ -51,7 +51,7 @@ pub struct AuthConfig {
 impl Default for HttpConfig {
     fn default() -> Self {
         Self {
-            listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 8765)),
+            listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 8765))],
             allowed_hosts: Vec::new(),
             auth: AuthConfig::default(),
         }
