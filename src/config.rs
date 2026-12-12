@@ -9,6 +9,8 @@ use std::{
 
 use serde::Deserialize;
 
+const USAGE: &str = "Usage: byomem4ai [--config <path>]\n       byomem4ai generate-token";
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -36,6 +38,14 @@ pub enum SourceConfig {
 pub struct HttpConfig {
     pub listen: SocketAddr,
     pub allowed_hosts: Vec<String>,
+    pub auth: AuthConfig,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AuthConfig {
+    pub disabled: bool,
+    pub tokens: BTreeMap<String, String>,
 }
 
 impl Default for HttpConfig {
@@ -43,6 +53,7 @@ impl Default for HttpConfig {
         Self {
             listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 8765)),
             allowed_hosts: Vec::new(),
+            auth: AuthConfig::default(),
         }
     }
 }
@@ -53,17 +64,21 @@ impl Config {
         let mut config = match args.next().as_deref() {
             None => Self::default(),
             Some(flag) if flag == "-h" || flag == "--help" => {
-                println!("Usage: byomem4ai [--config <path>]");
+                println!("{USAGE}");
+                return Ok(None);
+            }
+            Some(cmd) if cmd == "generate-token" && args.next().is_none() => {
+                crate::auth::generate_token()?;
                 return Ok(None);
             }
             Some(flag) if flag == "--config" => {
                 let path = args.next().ok_or("Expected a path after --config")?;
                 if args.next().is_some() {
-                    return Err("Usage: byomem4ai [--config <path>]".into());
+                    return Err(USAGE.into());
                 }
                 Self::read(Path::new(&path))?
             }
-            Some(_) => return Err("Usage: byomem4ai [--config <path>]".into()),
+            Some(_) => return Err(USAGE.into()),
         };
 
         if config.sources.is_empty()

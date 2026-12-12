@@ -1,4 +1,5 @@
 mod adapters;
+mod auth;
 mod config;
 mod memory;
 mod server;
