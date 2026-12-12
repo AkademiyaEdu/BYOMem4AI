@@ -17,7 +17,16 @@ pub struct Config {
     #[serde(default)]
     pub sources: BTreeMap<String, SourceConfig>,
     pub memory: Option<MemoryConfig>,
+    pub search: Option<SearchConfig>,
     pub http: Option<HttpConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchConfig {
+    pub base_url: String,
+    pub model: String,
+    pub api_key_env: Option<String>,
 }
 
 #[derive(Deserialize)]
