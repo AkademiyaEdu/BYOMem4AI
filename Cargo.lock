@@ -127,11 +127,16 @@ name = "byomem4ai"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "hex",
  "rmcp",
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "sha2",
  "sqlx",
+ "subtle",
  "tempfile",
  "tokio",
 ]

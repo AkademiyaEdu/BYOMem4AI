@@ -17,6 +17,7 @@ use tokio::net::TcpListener;
 
 use crate::{
     adapters::opencode::OpenCode,
+    auth,
     config::{HttpConfig, SourceConfig},
     memory::Memory,
 };
@@ -74,7 +75,6 @@ impl McpServer {
     }
 
     pub async fn serve_http(self, http: HttpConfig) -> Result<(), Box<dyn Error>> {
-        let listener = TcpListener::bind(http.listen).await?;
         let mut config = StreamableHttpServerConfig::default().enforce_origin_validation();
         let ip = http.listen.ip();
         if !ip.is_unspecified() {
@@ -88,6 +88,8 @@ impl McpServer {
             config,
         );
         let app = Router::new().route_service("/mcp", service);
+        let app = auth::protect(app, http.auth, ip)?;
+        let listener = TcpListener::bind(http.listen).await?;
 
         eprintln!(
             "BYOMem4AI listening on http://{}/mcp",
