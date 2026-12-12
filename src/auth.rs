@@ -1,4 +1,4 @@
-use std::{error::Error, net::IpAddr, sync::Arc};
+use std::{error::Error, net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
@@ -25,10 +25,14 @@ pub fn generate_token() -> Result<(), getrandom::Error> {
     Ok(())
 }
 
-pub fn protect(app: Router, auth: AuthConfig, ip: IpAddr) -> Result<Router, Box<dyn Error>> {
+pub fn protect(
+    app: Router,
+    auth: AuthConfig,
+    listen: &[SocketAddr],
+) -> Result<Router, Box<dyn Error>> {
     if auth.disabled {
-        if !ip.is_loopback() {
-            return Err("http.auth.disabled requires a loopback listen address".into());
+        if !listen.iter().all(|addr| addr.ip().is_loopback()) {
+            return Err("http.auth.disabled requires all listen addresses to be loopback".into());
         }
         if !auth.tokens.is_empty() {
             return Err("Cannot set both http.auth.disabled: true and http.auth.tokens".into());

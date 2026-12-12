@@ -13,7 +13,7 @@ use rmcp::{
         },
     },
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, task::JoinSet};
 
 use crate::{
     adapters::opencode::OpenCode,
@@ -75,10 +75,15 @@ impl McpServer {
     }
 
     pub async fn serve_http(self, http: HttpConfig) -> Result<(), Box<dyn Error>> {
+        if http.listen.is_empty() {
+            return Err("http.listen must contain at least one address".into());
+        }
         let mut config = StreamableHttpServerConfig::default().enforce_origin_validation();
-        let ip = http.listen.ip();
-        if !ip.is_unspecified() {
-            config.allowed_hosts.push(ip.to_string());
+        for addr in &http.listen {
+            let ip = addr.ip();
+            if !ip.is_unspecified() {
+                config.allowed_hosts.push(ip.to_string());
+            }
         }
         config.allowed_hosts.extend(http.allowed_hosts);
         let shutdown = config.cancellation_token.clone();
@@ -88,19 +93,39 @@ impl McpServer {
             config,
         );
         let app = Router::new().route_service("/mcp", service);
-        let app = auth::protect(app, http.auth, ip)?;
-        let listener = TcpListener::bind(http.listen).await?;
+        let app = auth::protect(app, http.auth, &http.listen)?;
 
-        eprintln!(
-            "BYOMem4AI listening on http://{}/mcp",
-            listener.local_addr()?
-        );
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = tokio::signal::ctrl_c().await;
-                shutdown.cancel();
-            })
-            .await?;
+        let mut listeners = Vec::new();
+        for addr in http.listen {
+            let listener = TcpListener::bind(addr)
+                .await
+                .map_err(|err| format!("Cannot bind {addr}: {err}"))?;
+            listeners.push(listener);
+        }
+
+        let mut servers = JoinSet::new();
+        for listener in listeners {
+            eprintln!(
+                "BYOMem4AI listening on http://{}/mcp",
+                listener.local_addr()?
+            );
+            let app = app.clone();
+            let stop = shutdown.clone().cancelled_owned();
+            servers.spawn(async move {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(stop)
+                    .await
+            });
+        }
+
+        tokio::select! {
+            signal = tokio::signal::ctrl_c() => signal?,
+            Some(result) = servers.join_next() => result??,
+        }
+        shutdown.cancel();
+        while let Some(result) = servers.join_next().await {
+            result??;
+        }
         Ok(())
     }
 }
