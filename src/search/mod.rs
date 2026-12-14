@@ -24,7 +24,9 @@ type SearchResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 pub struct Search {
     pool: PgPool,
-    provider: Provider,
+    provider: Arc<Provider>,
+    batch_size: u16,
+    concurrency: usize,
     ready: OnceLock<bool>,
 }
 
@@ -36,7 +38,9 @@ impl Search {
     ) -> Result<Arc<Self>, Box<dyn Error>> {
         let search = Arc::new(Self {
             pool: memory.pool.clone(),
-            provider: Provider::new(config)?,
+            batch_size: config.batch_size.map_or(32, |n| n.get()),
+            concurrency: config.concurrency.map_or(12, |n| usize::from(n.get())),
+            provider: Arc::new(Provider::new(config)?),
             ready: OnceLock::new(),
         });
         let memory = memory.clone();
