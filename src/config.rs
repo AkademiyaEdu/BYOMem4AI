@@ -26,7 +26,7 @@ pub struct Config {
 pub struct SearchConfig {
     pub base_url: String,
     pub model: String,
-    pub api_key_env: Option<String>,
+    pub api_key: Option<String>,
 }
 
 #[derive(Deserialize)]

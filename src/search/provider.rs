@@ -1,4 +1,4 @@
-use std::{env, error::Error, time::Duration};
+use std::{error::Error, time::Duration};
 
 use pgvector::Vector;
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
@@ -36,15 +36,13 @@ impl Provider {
         if !matches!(endpoint.scheme(), "http" | "https") || config.model.trim().is_empty() {
             return Err("search requires an HTTP(S) base_url and a model".into());
         }
-        let key = config
-            .api_key_env
-            .map(|name| {
-                env::var(&name)
-                    .ok()
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or_else(|| format!("Missing embedding API key in {name}"))
-            })
-            .transpose()?;
+        if config
+            .api_key
+            .as_ref()
+            .is_some_and(|key| key.trim().is_empty())
+        {
+            return Err("search.api_key must not be empty".into());
+        }
         let client = Client::builder()
             .timeout(Duration::from_secs(60))
             .redirect(Policy::none())
@@ -53,7 +51,7 @@ impl Provider {
             client,
             endpoint,
             model: config.model,
-            key,
+            key: config.api_key,
         })
     }
 

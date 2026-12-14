@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use axum::{Router, body::Bytes, routing::post};
+use axum::{Router, body::Bytes, http::HeaderMap, routing::post};
 use common::{Client, TestResult};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, SqliteConnection};
@@ -67,7 +67,8 @@ async fn startup_snapshot(pool: PgPool) -> TestResult {
     let log = requests.clone();
     let api = Router::new().route(
         "/v1/embeddings",
-        post(move |body: Bytes| async move {
+        post(move |headers: HeaderMap, body: Bytes| async move {
+            assert_eq!(headers["authorization"], "Bearer test-key");
             let req: Value = serde_json::from_slice(&body).unwrap();
             let input = req["input"].as_array().unwrap();
             log.lock().unwrap().push(req.clone());
@@ -90,7 +91,7 @@ async fn startup_snapshot(pool: PgPool) -> TestResult {
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let config = format!(
-        "search:\n  base_url: http://{}/v1/\n  model: test\nsources:\n  one: {{type: opencode, db_path: {1}}}\n  two: {{type: opencode, db_path: {1}}}",
+        "search:\n  base_url: http://{}/v1/\n  model: test\n  api_key: test-key\nsources:\n  one: {{type: opencode, db_path: {1}}}\n  two: {{type: opencode, db_path: {1}}}",
         listener.local_addr()?,
         file.path().display()
     );
