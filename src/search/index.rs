@@ -119,6 +119,7 @@ impl Search {
             .await?;
         let mut cursor = String::new();
         let mut count = 0;
+        let mut batch = 0;
         loop {
             let rows = sqlx::query_as::<_, (String, String)>(
                 "SELECT hash, input FROM pending WHERE hash > $1 ORDER BY hash LIMIT 32",
@@ -129,7 +130,10 @@ impl Search {
             let Some((last, _)) = rows.last() else { break };
             cursor.clone_from(last);
             let (hashes, inputs): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-            let vectors = self.provider.embed(&inputs).await?;
+            batch += 1;
+            let vectors = self.provider.embed(&inputs).await.map_err(|err| {
+                format!("batch {batch} ({count}/{missing} new embeddings saved): {err}")
+            })?;
             sqlx::query(
                 "INSERT INTO search_embedding (hash, embedding)
                  SELECT * FROM unnest($1::text[], $2::vector[])",
