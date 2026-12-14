@@ -1,6 +1,5 @@
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 
-use axum::Router;
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::router::tool::ToolRouter,
@@ -17,7 +16,7 @@ use tokio::{net::TcpListener, task::JoinSet};
 
 use crate::{
     adapters::opencode::OpenCode,
-    auth,
+    api, auth,
     config::{HttpConfig, SearchConfig, SourceConfig},
     memory::Memory,
     search::Search,
@@ -103,13 +102,14 @@ impl McpServer {
             }
         }
         config.allowed_hosts.extend(http.allowed_hosts);
+        let app = api::router(self.clone(), config.allowed_hosts.clone());
         let shutdown = config.cancellation_token.clone();
         let service = StreamableHttpService::new(
             move || Ok(self.clone()),
             Arc::new(LocalSessionManager::default()),
             config,
         );
-        let app = Router::new().route_service("/mcp", service);
+        let app = app.route_service("/mcp", service);
         let app = auth::protect(app, http.auth, &http.listen)?;
 
         let mut listeners = Vec::new();

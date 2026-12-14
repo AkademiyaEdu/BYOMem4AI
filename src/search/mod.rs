@@ -1,5 +1,6 @@
 pub mod chunk;
 mod index;
+mod jobs;
 mod provider;
 
 use std::{
@@ -12,7 +13,7 @@ use pgvector::Vector;
 use serde::de::DeserializeOwned;
 use sqlx::{PgPool, types::Json};
 
-use self::provider::Provider;
+use self::{jobs::Jobs, provider::Provider};
 use crate::{
     adapters::opencode::OpenCode,
     config::SearchConfig,
@@ -28,6 +29,7 @@ pub struct Search {
     batch_size: u16,
     concurrency: usize,
     ready: OnceLock<bool>,
+    jobs: Jobs,
 }
 
 impl Search {
@@ -42,6 +44,7 @@ impl Search {
             concurrency: config.concurrency.map_or(12, |n| usize::from(n.get())),
             provider: Arc::new(Provider::new(config)?),
             ready: OnceLock::new(),
+            jobs: Jobs::default(),
         });
         let memory = memory.clone();
         let worker = search.clone();
@@ -50,7 +53,9 @@ impl Search {
             let _ = worker.ready.set(result.is_ok());
             if let Err(error) = result {
                 eprintln!("Search indexing failed: {error}");
+                return;
             }
+            worker.run_jobs(&memory, &sources).await;
         });
         Ok(search)
     }

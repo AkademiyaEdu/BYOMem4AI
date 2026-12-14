@@ -46,17 +46,19 @@ impl Memory {
         let path = node_path(path)?;
         let mut db = self.begin_write().await?;
         let (parent, name) = destination(&mut db, path).await?;
-        sqlx::query(
-            "INSERT INTO memory (parent_id, name, summary, content) VALUES ($1, $2, $3, $4)",
+        let id = sqlx::query_scalar(
+            "INSERT INTO memory (parent_id, name, summary, content) VALUES ($1, $2, $3, $4)
+             RETURNING id",
         )
         .bind(parent)
         .bind(name)
         .bind(summary)
         .bind(content)
-        .execute(&mut *db)
+        .fetch_one(&mut *db)
         .await
         .map_err(|e| write_error(e, path))?;
         db.commit().await?;
+        self.mark_dirty([id]);
         Ok(())
     }
 
@@ -73,23 +75,22 @@ impl Memory {
             return Err("Provide summary or content to update".into());
         }
         let mut db = self.begin_write().await?;
-        let result = sqlx::query(
+        let id = sqlx::query_scalar(
             "UPDATE memory SET summary = CASE WHEN $2 THEN $3 ELSE summary END,
                                content = CASE WHEN $4 THEN $5 ELSE content END,
                                updated_at = now()
-             WHERE id = memory_id($1) AND deleted_at IS NULL",
+              WHERE id = memory_id($1) AND deleted_at IS NULL RETURNING id",
         )
         .bind(path)
         .bind(summary.is_some())
         .bind(summary.flatten())
         .bind(content.is_some())
         .bind(content.flatten())
-        .execute(&mut *db)
-        .await?;
-        if result.rows_affected() == 0 {
-            return Err(format!("Memory not found: {path}").into());
-        }
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or_else(|| format!("Memory not found: {path}"))?;
         db.commit().await?;
+        self.mark_dirty([id]);
         Ok(())
     }
 
@@ -115,7 +116,24 @@ impl Memory {
         .execute(&mut *db)
         .await
         .map_err(|e| write_error(e, target))?;
+        // Every descendant's indexed path changes, even if its body did not.
+        let ids = if self.dirty.is_some() {
+            sqlx::query_scalar(
+                "WITH RECURSIVE subtree(id) AS (
+                    SELECT $1::bigint
+                    UNION ALL
+                    SELECT m.id FROM memory m JOIN subtree s ON m.parent_id = s.id
+                    WHERE m.deleted_at IS NULL
+                 ) SELECT id FROM subtree",
+            )
+            .bind(id)
+            .fetch_all(&mut *db)
+            .await?
+        } else {
+            Vec::new()
+        };
         db.commit().await?;
+        self.mark_dirty(ids);
         Ok(())
     }
 
@@ -123,7 +141,7 @@ impl Memory {
         let path = node_path(path)?;
         let mut db = self.begin_write().await?;
         let id = resolve(&mut db, path).await?;
-        let result = sqlx::query(
+        let ids = sqlx::query_scalar(
             "WITH RECURSIVE subtree(id) AS (
                 SELECT $1::bigint
                 UNION ALL
@@ -132,19 +150,22 @@ impl Memory {
              )
              UPDATE memory SET deleted_at = now(), updated_at = now()
              WHERE id IN (SELECT id FROM subtree)
-               AND ($2 OR NOT EXISTS (SELECT 1 FROM subtree WHERE id <> $1))",
+               AND ($2 OR NOT EXISTS (SELECT 1 FROM subtree WHERE id <> $1))
+             RETURNING id",
         )
         .bind(id)
         .bind(recursive)
-        .execute(&mut *db)
+        .fetch_all(&mut *db)
         .await?;
-        if result.rows_affected() == 0 {
+        if ids.is_empty() {
             return Err(format!(
                 "{path} has children; set recursive to true to delete the subtree"
             )
             .into());
         }
         db.commit().await?;
-        Ok(result.rows_affected())
+        let count = ids.len() as u64;
+        self.mark_dirty(ids);
+        Ok(count)
     }
 }

@@ -9,7 +9,7 @@ pub struct IndexedNode {
 }
 
 impl Memory {
-    pub async fn live_nodes(&self) -> MemoryResult<Vec<IndexedNode>> {
+    pub async fn live_nodes(&self, ids: Option<&[i64]>) -> MemoryResult<Vec<IndexedNode>> {
         Ok(sqlx::query_as(
             "WITH RECURSIVE tree(id, path) AS (
                 SELECT id, name FROM memory WHERE parent_id IS NULL AND deleted_at IS NULL
@@ -18,8 +18,10 @@ impl Memory {
                 JOIN memory m ON m.parent_id = t.id WHERE m.deleted_at IS NULL
              )
              SELECT t.id, t.path, m.summary, m.content
-             FROM tree t JOIN memory m ON m.id = t.id",
+              FROM tree t JOIN memory m ON m.id = t.id
+              WHERE $1::bigint[] IS NULL OR t.id = ANY($1)",
         )
+        .bind(ids)
         .fetch_all(&self.pool)
         .await?)
     }
