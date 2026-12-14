@@ -130,6 +130,7 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
  "hex",
+ "httpdate",
  "pgvector",
  "reqwest",
  "rmcp",

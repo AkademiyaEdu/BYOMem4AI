@@ -8,14 +8,21 @@ use std::{
     time::Duration,
 };
 
-use axum::{Router, body::Bytes, http::HeaderMap, routing::post};
+use axum::{
+    Router,
+    body::Bytes,
+    http::{HeaderMap, StatusCode, header::RETRY_AFTER},
+    response::IntoResponse,
+    routing::post,
+};
 use common::{Client, TestResult};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, SqliteConnection};
 use tempfile::NamedTempFile;
 use tokio::{
     net::TcpListener,
-    time::{sleep, timeout},
+    sync::Notify,
+    time::{Instant, sleep, timeout},
 };
 
 async fn search(client: &Client, args: Value) -> TestResult<Value> {
@@ -168,8 +175,8 @@ async fn resume_after_bad_batch(pool: PgPool) -> TestResult {
             let offset = counter.fetch_add(size, Ordering::Relaxed);
             let data: Vec<_> = (0..size)
                 .map(|i| {
-                    // The first retry must not reuse this malformed batch.
-                    let index = if offset == 32 { 0 } else { i };
+                    // Either batch can arrive first. Fail only the initial short batch.
+                    let index = if size == 8 && offset < 40 { 0 } else { i };
                     json!({"index":index, "embedding":[1,0]})
                 })
                 .collect();
@@ -195,5 +202,86 @@ async fn resume_after_bad_batch(pool: PgPool) -> TestResult {
     assert_eq!(sent.load(Ordering::Relaxed), 49);
     client.0.cancel().await?;
     api.abort();
+    Ok(())
+}
+
+#[sqlx::test]
+#[ignore = "requires PostgreSQL with pgvector and permission to create test databases"]
+async fn concurrent_batches_share_rate_limit(pool: PgPool) -> TestResult {
+    sqlx::raw_sql(
+        "CREATE EXTENSION vector;
+         INSERT INTO memory(name, content) SELECT 'n' || i, 'body' FROM generate_series(1, 7) i;",
+    )
+    .execute(&pool)
+    .await?;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
+    let release = Arc::new(Notify::new());
+    let app = Router::new().route(
+        "/embeddings",
+        post(move |body: Bytes| {
+            let release = release.clone();
+            let log = log.clone();
+            async move {
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                let inputs = request["input"].as_array().unwrap();
+                let attempt = {
+                    let mut log = log.lock().unwrap();
+                    log.push((Instant::now(), inputs.clone()));
+                    log.len()
+                };
+                match attempt {
+                    1 => {
+                        return (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, "1")])
+                            .into_response();
+                    }
+                    // A slow batch must not block the other slot from finishing
+                    // and picking up more work.
+                    2 => release.notified().await,
+                    4 => release.notify_one(),
+                    _ => {}
+                }
+                let data: Vec<_> = inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, text)| {
+                        let vector = if text.as_str().unwrap().starts_with("n4") {
+                            [1, 0]
+                        } else {
+                            [0, 1]
+                        };
+                        json!({"index":i, "embedding":vector})
+                    })
+                    .collect();
+                json!({"data":data}).to_string().into_response()
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let config = format!(
+        "search:
+  base_url: http://{}
+  model: example
+  batch_size: 2
+  concurrency: 2
+  max_rps: 5",
+        listener.local_addr()?
+    );
+    let api = tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = Client::configured(&pool, &config).await?;
+    let hits = search(&client, json!({"query":"n4","memories":1})).await?;
+    assert_eq!(hits["memories"][0]["path"], "n4");
+    client.0.cancel().await?;
+    api.abort();
+    let log = requests.lock().unwrap();
+    assert_eq!(log.len(), 6); // Four batches, one retry and one search.
+    assert!(log[1].0 - log[0].0 >= Duration::from_millis(950));
+    assert!(
+        log.windows(2)
+            .all(|pair| pair[1].0 - pair[0].0 >= Duration::from_millis(150))
+    );
+    let mut sizes: Vec<_> = log[1..5].iter().map(|(_, inputs)| inputs.len()).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, [1, 2, 2, 2]);
     Ok(())
 }

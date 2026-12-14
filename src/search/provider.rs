@@ -1,10 +1,17 @@
-use std::{error::Error, time::Duration};
+use std::{
+    error::Error,
+    time::{Duration, SystemTime},
+};
 
 use pgvector::Vector;
-use reqwest::{Client, StatusCode, Url, redirect::Policy};
+use reqwest::{Client, StatusCode, Url, header::RETRY_AFTER, redirect::Policy};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use tokio::{
+    sync::Mutex,
+    time::{Instant, sleep_until},
+};
 
 use super::SearchResult;
 use crate::config::SearchConfig;
@@ -14,6 +21,8 @@ pub struct Provider {
     endpoint: Url,
     model: String,
     key: Option<String>,
+    spacing: Duration,
+    next_request: Mutex<Instant>,
 }
 
 #[derive(Deserialize)]
@@ -52,7 +61,26 @@ impl Provider {
             endpoint,
             model: config.model,
             key: config.api_key,
+            spacing: config.max_rps.map_or(Duration::ZERO, |rps| {
+                Duration::from_nanos(1_000_000_000u64.div_ceil(u64::from(rps.get())))
+            }),
+            next_request: Mutex::new(Instant::now()),
         })
+    }
+
+    async fn wait_for_slot(&self) {
+        loop {
+            let mut next = self.next_request.lock().await;
+            let now = Instant::now();
+            if now >= *next {
+                *next = now + self.spacing;
+                return;
+            }
+            let deadline = *next;
+            drop(next);
+            // A concurrent 429 can extend the shared deadline while we sleep.
+            sleep_until(deadline).await;
+        }
     }
 
     pub fn hash(&self, input: &str) -> String {
@@ -100,6 +128,7 @@ impl Provider {
             if let Some(key) = &self.key {
                 req = req.bearer_auth(key);
             }
+            self.wait_for_slot().await;
             let response = req.send().await.map_err(|err| self.request_error(err))?;
             let status = response.status();
             if status.is_success() {
@@ -108,11 +137,37 @@ impl Provider {
                     .await
                     .map_err(|err| self.request_error(err))?;
             }
-            if delay > 8 || !(status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()) {
+            let throttled = status == StatusCode::TOO_MANY_REQUESTS;
+            if !throttled && !status.is_server_error() {
                 let origin = self.endpoint.origin().ascii_serialization();
                 return Err(format!("Embedding API {origin} returned HTTP {status}").into());
             }
-            tokio::time::sleep(Duration::from_secs(delay)).await;
+            let wait = response
+                .headers()
+                .get(RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(retry_after)
+                .unwrap_or_else(|| {
+                    let jitter = getrandom::u32().unwrap_or_default() % 500;
+                    Duration::from_secs(delay) + Duration::from_millis(u64::from(jitter))
+                });
+            let until = Instant::now()
+                .checked_add(wait)
+                .ok_or("Invalid Retry-After duration")?;
+            // Other batches must honor a 429 even if this batch is out of retries.
+            if throttled {
+                let mut next = self.next_request.lock().await;
+                *next = (*next).max(until);
+            }
+            if delay > 8 {
+                let origin = self.endpoint.origin().ascii_serialization();
+                return Err(
+                    format!("Embedding API {origin} returned HTTP {status} after retries").into(),
+                );
+            }
+            if !throttled {
+                sleep_until(until).await;
+            }
             delay *= 2;
         };
         // OpenAI-compatible servers may return the batch in a different order.
@@ -135,4 +190,12 @@ impl Provider {
             .map(|item| Vector::from(item.embedding))
             .collect())
     }
+}
+
+fn retry_after(value: &str) -> Option<Duration> {
+    if let Ok(seconds) = value.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = httpdate::parse_http_date(value).ok()?;
+    Some(date.duration_since(SystemTime::now()).unwrap_or_default())
 }

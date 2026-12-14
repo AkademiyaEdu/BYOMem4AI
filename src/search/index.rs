@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, types::Json};
+use tokio::task::JoinSet;
 
 use super::{Search, SearchResult, chunk};
 use crate::{adapters::opencode::OpenCode, memory::Memory, types::search::NodeRef};
@@ -113,27 +114,53 @@ impl Search {
         .execute(&mut *db)
         .await?
         .rows_affected();
-        eprintln!("Search index: {missing} new embeddings needed");
+        eprintln!(
+            "Search index: {missing} new embeddings needed (batch size {}, concurrency {})",
+            self.batch_size, self.concurrency
+        );
+        if missing == 0 {
+            return Ok(());
+        }
         sqlx::query("CREATE INDEX ON pending (hash)")
             .execute(&mut *db)
             .await?;
         let mut cursor = String::new();
-        let mut count = 0;
-        let mut batch = 0;
+        let mut workers = JoinSet::new();
+        let mut failure = None;
+        let mut saved = 0;
+        let batches = missing.div_ceil(u64::from(self.batch_size));
+        let mut dispatched = 0;
         loop {
-            let rows = sqlx::query_as::<_, (String, String)>(
-                "SELECT hash, input FROM pending WHERE hash > $1 ORDER BY hash LIMIT 32",
-            )
-            .bind(&cursor)
-            .fetch_all(&mut *db)
-            .await?;
-            let Some((last, _)) = rows.last() else { break };
-            cursor.clone_from(last);
-            let (hashes, inputs): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-            batch += 1;
-            let vectors = self.provider.embed(&inputs).await.map_err(|err| {
-                format!("batch {batch} ({count}/{missing} new embeddings saved): {err}")
-            })?;
+            // Only HTTP runs in parallel. The session owning pending advances
+            // one cursor and commits each result as soon as it arrives.
+            while failure.is_none() && workers.len() < self.concurrency && dispatched < batches {
+                let rows = sqlx::query_as::<_, (String, String)>(
+                    "SELECT hash, input FROM pending WHERE hash > $1 ORDER BY hash LIMIT $2",
+                )
+                .bind(&cursor)
+                .bind(i64::from(self.batch_size))
+                .fetch_all(&mut *db)
+                .await?;
+                let (last, _) = rows.last().ok_or("Missing pending embedding batch")?;
+                cursor.clone_from(last);
+                let (hashes, inputs): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+                let provider = self.provider.clone();
+                dispatched += 1;
+                let batch = dispatched;
+                workers.spawn(async move { (batch, hashes, provider.embed(&inputs).await) });
+            }
+            let Some(job) = workers.join_next().await else {
+                break;
+            };
+            let (batch, hashes, result) = job?;
+            let vectors = match result {
+                Ok(vectors) => vectors,
+                Err(err) => {
+                    // Stop dispatching, but keep successful in-flight batches for restart.
+                    failure.get_or_insert((batch, err));
+                    continue;
+                }
+            };
             sqlx::query(
                 "INSERT INTO search_embedding (hash, embedding)
                  SELECT * FROM unnest($1::text[], $2::vector[])",
@@ -142,10 +169,17 @@ impl Search {
             .bind(vectors)
             .execute(&mut *db)
             .await?;
-            count += hashes.len();
-            if count % 320 == 0 {
-                eprintln!("Search index: embedded {count}/{missing}");
+            let previous = saved;
+            saved += hashes.len();
+            if previous / 320 != saved / 320 {
+                eprintln!("Search index: embedded {saved}/{missing}");
             }
+        }
+        if let Some((batch, err)) = failure {
+            return Err(format!(
+                "batch {batch}/{batches} ({saved}/{missing} new embeddings saved): {err}"
+            )
+            .into());
         }
         Ok(())
     }
