@@ -66,6 +66,30 @@ impl Provider {
         hex::encode(digest.finalize())
     }
 
+    fn request_error(&self, error: reqwest::Error) -> String {
+        // The URL can contain credentials. Keep the origin and follow the
+        // transport's error chain down to the resolver, socket or TLS error.
+        let error = error.without_url();
+        let origin = self.endpoint.origin().ascii_serialization();
+        let mut message = format!("Embedding API {origin}: {error}");
+        let mut cause = error.source();
+        while let Some(err) = cause {
+            message.push_str(": ");
+            // Serde's error text can quote data from the response.
+            if let Some(json) = err.downcast_ref::<serde_json::Error>() {
+                message.push_str(&format!(
+                    "invalid embedding response at line {}, column {}",
+                    json.line(),
+                    json.column()
+                ));
+                break;
+            }
+            message.push_str(&err.to_string());
+            cause = err.source();
+        }
+        message
+    }
+
     pub async fn embed(&self, input: &[String]) -> SearchResult<Vec<Vector>> {
         let mut delay = 1;
         let response = loop {
@@ -76,13 +100,17 @@ impl Provider {
             if let Some(key) = &self.key {
                 req = req.bearer_auth(key);
             }
-            let response = req.send().await?;
+            let response = req.send().await.map_err(|err| self.request_error(err))?;
             let status = response.status();
             if status.is_success() {
-                break response.json::<Response>().await?;
+                break response
+                    .json::<Response>()
+                    .await
+                    .map_err(|err| self.request_error(err))?;
             }
             if delay > 8 || !(status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()) {
-                return Err(format!("Embedding API returned {status}").into());
+                let origin = self.endpoint.origin().ascii_serialization();
+                return Err(format!("Embedding API {origin} returned HTTP {status}").into());
             }
             tokio::time::sleep(Duration::from_secs(delay)).await;
             delay *= 2;
