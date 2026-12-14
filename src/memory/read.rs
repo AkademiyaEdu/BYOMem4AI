@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 use sqlx::FromRow;
 
-use super::{Memory, MemoryResult, node_path, resolve};
+use super::{Memory, MemoryResult, MissingMemory, node_path, resolve};
 use crate::types::memory::{Body, Memories};
 
 #[derive(FromRow)]
@@ -38,7 +38,7 @@ impl Memory {
         let mut memories = Vec::with_capacity(rows.len());
         for (path, id, content) in rows {
             if id.is_none() {
-                return Err(format!("Memory not found: {path}").into());
+                return Err(MissingMemory(path).into());
             }
             memories.push(Body { path, content });
         }

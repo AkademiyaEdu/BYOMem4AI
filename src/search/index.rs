@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, types::Json};
@@ -8,22 +8,134 @@ use super::{Search, SearchResult, chunk};
 use crate::{adapters::opencode::OpenCode, memory::Memory, types::search::NodeRef};
 
 impl Search {
-    pub async fn build(
-        &self,
-        memory: &Memory,
-        sources: &BTreeMap<String, OpenCode>,
-    ) -> SearchResult<()> {
+    async fn prepare(&self, startup: bool) -> SearchResult<PgConnection> {
         // A dedicated session owns the startup lock and temporary tables. Dropping
         // it also releases them on error, without pinning a transaction during HTTP.
         let mut db = self.pool.acquire().await?.detach();
         sqlx::query("SELECT pg_advisory_lock(hashtextextended('byomem4ai:search', 0))")
             .execute(&mut db)
             .await?;
-        sqlx::raw_sql(include_str!("schema.sql"))
+        if startup {
+            sqlx::raw_sql(include_str!("schema.sql"))
+                .execute(&mut db)
+                .await?;
+        }
+        sqlx::query("CREATE TEMP TABLE stage (LIKE search_chunk, input text NOT NULL)")
             .execute(&mut db)
             .await?;
+        Ok(db)
+    }
+
+    pub async fn build(
+        &self,
+        memory: &Memory,
+        sources: &BTreeMap<String, OpenCode>,
+    ) -> SearchResult<()> {
+        let mut db = self.prepare(true).await?;
+        self.stage_memories(&mut db, memory, None).await?;
+        for source in sources.values() {
+            for id in source.session_ids().await? {
+                self.stage_session(&mut db, source, &id, HashSet::new())
+                    .await?;
+            }
+        }
+        self.embed_missing(&mut db).await?;
+
+        // Publish only a complete snapshot. A failed run keeps its paid batches
+        // in search_embedding, but never makes a partial index visible.
+        let mut tx = db.begin().await?;
+        sqlx::query(
+            "DELETE FROM search_chunk c WHERE NOT EXISTS (
+               SELECT 1 FROM stage s WHERE (s.kind,s.source,s.document,s.ordinal)
+                                        = (c.kind,c.source,c.document,c.ordinal)
+             )",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let changes = Self::publish(&mut tx).await?;
+        // Keep unreferenced vectors reusable across incremental jobs until startup.
+        sqlx::query(
+            "DELETE FROM search_embedding e WHERE NOT EXISTS (
+                SELECT 1 FROM search_chunk c WHERE c.hash = e.hash
+             )",
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        eprintln!("Search index ready: {changes} chunks inserted or updated");
+        Ok(())
+    }
+
+    pub async fn refresh_memories(&self, memory: &Memory, ids: &[i64]) -> SearchResult<()> {
+        let mut db = self.prepare(false).await?;
+        self.stage_memories(&mut db, memory, Some(ids)).await?;
+        self.embed_missing(&mut db).await?;
+        // Replace both categories: moving a subtree can cross the dreams boundary.
+        let mut tx = db.begin().await?;
+        sqlx::query(
+            "DELETE FROM search_chunk WHERE kind IN ('memory', 'dreams')
+             AND source = '' AND document = ANY($1)",
+        )
+        .bind(ids.iter().map(i64::to_string).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?;
+        Self::publish(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn refresh_session(
+        &self,
+        name: &str,
+        source: &OpenCode,
+        session_id: &str,
+    ) -> SearchResult<()> {
+        let mut db = self.prepare(false).await?;
+        let indexed = sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT document FROM search_chunk
+             WHERE kind = 'conversation' AND source = $1 AND location->>'session_id' = $2",
+        )
+        .bind(name)
+        .bind(session_id)
+        .fetch_all(&mut db)
+        .await?;
+        let (removed, title) = self
+            .stage_session(&mut db, source, session_id, indexed.into_iter().collect())
+            .await?;
+        self.embed_missing(&mut db).await?;
+        let mut tx = db.begin().await?;
+        sqlx::query(
+            "DELETE FROM search_chunk WHERE kind = 'conversation' AND source = $1
+             AND location->>'session_id' = $2 AND document = ANY($3)",
+        )
+        .bind(name)
+        .bind(session_id)
+        .bind(removed)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE search_chunk SET location = jsonb_set(location, '{title}', $3)
+             WHERE kind = 'conversation' AND source = $1 AND location->>'session_id' = $2
+             AND location->'title' IS DISTINCT FROM $3",
+        )
+        .bind(name)
+        .bind(session_id)
+        .bind(Json(title))
+        .execute(&mut *tx)
+        .await?;
+        Self::publish(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn stage_memories(
+        &self,
+        db: &mut PgConnection,
+        memory: &Memory,
+        ids: Option<&[i64]>,
+    ) -> SearchResult<()> {
         let mut rows = Vec::new();
-        for node in memory.live_nodes().await? {
+        for node in memory.live_nodes(ids).await? {
             let kind = if node.path.split('/').next() == Some("dreams") {
                 "dreams"
             } else {
@@ -47,39 +159,38 @@ impl Search {
                 }));
             }
             if rows.len() >= 512 {
-                stage(&mut db, &mut rows).await?;
+                stage(db, &mut rows).await?;
             }
         }
-        for (name, source) in sources {
-            for id in source.session_ids().await? {
-                for turn in source.completed_turns(&id).await? {
-                    for (ordinal, part) in chunk::split("", &turn.text).into_iter().enumerate() {
-                        rows.push(json!({
-                            "kind": "conversation", "source": name, "document": turn.idle_id,
-                            "ordinal": ordinal, "location": turn.location, "preview": part.preview,
-                            "hash": self.provider.hash(&part.input), "input": part.input
-                        }));
-                    }
-                    if rows.len() >= 512 {
-                        stage(&mut db, &mut rows).await?;
-                    }
-                }
-            }
-        }
-        stage(&mut db, &mut rows).await?;
-        self.embed_missing(&mut db).await?;
+        stage(db, &mut rows).await
+    }
 
-        // Publish only a complete snapshot. A failed run keeps its paid batches
-        // in search_embedding, but never makes a partial index visible.
-        let mut tx = db.begin().await?;
-        sqlx::query(
-            "DELETE FROM search_chunk c WHERE NOT EXISTS (
-               SELECT 1 FROM stage s WHERE (s.kind,s.source,s.document,s.ordinal)
-                                        = (c.kind,c.source,c.document,c.ordinal)
-             )",
-        )
-        .execute(&mut *tx)
-        .await?;
+    async fn stage_session(
+        &self,
+        db: &mut PgConnection,
+        source: &OpenCode,
+        id: &str,
+        indexed: HashSet<String>,
+    ) -> SearchResult<(Vec<String>, Option<String>)> {
+        let session = source.session_index(id, indexed).await?;
+        let mut rows = Vec::new();
+        for turn in session.turns {
+            for (ordinal, part) in chunk::split("", &turn.text).into_iter().enumerate() {
+                rows.push(json!({
+                    "kind": "conversation", "source": turn.location.source, "document": turn.idle_id,
+                    "ordinal": ordinal, "location": turn.location, "preview": part.preview,
+                    "hash": self.provider.hash(&part.input), "input": part.input
+                }));
+            }
+            if rows.len() >= 512 {
+                stage(db, &mut rows).await?;
+            }
+        }
+        stage(db, &mut rows).await?;
+        Ok((session.removed.into_iter().collect(), session.title))
+    }
+
+    async fn publish(db: &mut PgConnection) -> SearchResult<u64> {
         let changes = sqlx::query(
             "INSERT INTO search_chunk AS c
              SELECT kind, source, document, ordinal, location, preview, hash FROM stage
@@ -88,21 +199,9 @@ impl Search {
              WHERE c.hash <> excluded.hash OR c.location <> excluded.location
                 OR c.preview <> excluded.preview",
         )
-        .execute(&mut *tx)
+        .execute(db)
         .await?;
-        sqlx::query(
-            "DELETE FROM search_embedding e WHERE NOT EXISTS (
-                SELECT 1 FROM search_chunk c WHERE c.hash = e.hash
-             )",
-        )
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        eprintln!(
-            "Search index ready: {} chunks inserted or updated",
-            changes.rows_affected()
-        );
-        Ok(())
+        Ok(changes.rows_affected())
     }
 
     async fn embed_missing(&self, db: &mut PgConnection) -> SearchResult<()> {
@@ -186,6 +285,9 @@ impl Search {
 }
 
 async fn stage(db: &mut PgConnection, rows: &mut Vec<Value>) -> SearchResult<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
     sqlx::query("INSERT INTO stage SELECT * FROM jsonb_populate_recordset(NULL::stage, $1)")
         .bind(Json(&*rows))
         .execute(db)

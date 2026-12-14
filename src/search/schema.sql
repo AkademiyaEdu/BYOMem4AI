@@ -19,4 +19,5 @@ CREATE TABLE IF NOT EXISTS search_chunk (
 
 CREATE INDEX IF NOT EXISTS search_chunk_hash ON search_chunk (hash);
 
-CREATE TEMP TABLE stage (LIKE search_chunk, input text NOT NULL);
+CREATE INDEX IF NOT EXISTS search_chunk_session
+    ON search_chunk (source, (location->>'session_id')) WHERE kind = 'conversation';
