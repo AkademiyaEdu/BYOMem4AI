@@ -25,8 +25,10 @@ impl Memory {
             .iter()
             .map(|p| node_path(p))
             .collect::<Result<Vec<_>, _>>()?;
-        let rows = sqlx::query_as::<_, (String, Option<i64>, Option<String>)>(
-            "SELECT p.path, m.id, m.content
+        let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, Option<String>)>(
+            "SELECT p.path, m.content,
+                    to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
+                    to_char(m.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')
              FROM unnest($1::text[]) WITH ORDINALITY AS p(path, position)
              LEFT JOIN memory m ON m.id = memory_id(p.path)
              ORDER BY p.position",
@@ -36,11 +38,16 @@ impl Memory {
         .await?;
 
         let mut memories = Vec::with_capacity(rows.len());
-        for (path, id, content) in rows {
-            if id.is_none() {
+        for (path, content, created_at, updated_at) in rows {
+            let (Some(created_at), Some(updated_at)) = (created_at, updated_at) else {
                 return Err(MissingMemory(path).into());
-            }
-            memories.push(Body { path, content });
+            };
+            memories.push(Body {
+                path,
+                content,
+                created_at,
+                updated_at,
+            });
         }
         Ok(Memories { memories })
     }

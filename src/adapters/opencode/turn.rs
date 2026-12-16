@@ -1,10 +1,37 @@
-use sqlx::{AssertSqlSafe, query_as, query_scalar};
+use sqlx::{AssertSqlSafe, SqliteConnection, query_as, query_scalar};
 
 use super::{
     OpenCode, ReadResult,
     messages::{MESSAGE_COLUMNS, MessageRow, decode_messages, read_session},
 };
-use crate::types::conversation::{ConversationTurn, Turn};
+use crate::types::conversation::{ConversationTurn, Message, Turn};
+
+pub async fn read_turn_messages(
+    db: &mut SqliteConnection,
+    session_id: &str,
+    start_seq: i64,
+    end_seq: i64,
+    include_tools: bool,
+) -> ReadResult<Option<(String, Vec<Message>)>> {
+    let sql = format!(
+        "SELECT {MESSAGE_COLUMNS} FROM session_message
+         WHERE session_id = $1 AND seq > $2 AND seq < $3
+           AND type IN ('user', 'assistant') ORDER BY seq"
+    );
+    let rows = query_as::<_, MessageRow>(AssertSqlSafe(sql))
+        .bind(session_id)
+        .bind(start_seq)
+        .bind(end_seq)
+        .fetch_all(&mut *db)
+        .await?;
+    // Take the timestamp before filtering out tool-only or empty messages.
+    let Some((_, _, time, _)) = rows.first() else {
+        return Ok(None);
+    };
+    let time = time.clone();
+    let messages = decode_messages(db, rows, include_tools).await?;
+    Ok(Some((time, messages)))
+}
 
 impl OpenCode {
     pub async fn get_turn(
@@ -47,24 +74,15 @@ impl OpenCode {
         .await?;
         let (end_seq, status) = next_idle.unwrap_or_else(|| (i64::MAX, "open".to_owned()));
 
-        let messages_sql = format!(
-            "SELECT {MESSAGE_COLUMNS} FROM session_message
-             WHERE session_id = $1 AND seq > $2 AND seq < $3
-               AND type IN ('user', 'assistant')
-             ORDER BY seq"
-        );
-        let rows = query_as::<_, MessageRow>(AssertSqlSafe(messages_sql))
-            .bind(session_id)
-            .bind(start_seq)
-            .bind(end_seq)
-            .fetch_all(&mut *db)
-            .await?;
-        let messages = decode_messages(&mut db, rows, true).await?;
+        let (time, messages) = read_turn_messages(&mut db, session_id, start_seq, end_seq, true)
+            .await?
+            .ok_or("No user or assistant message in turn")?;
         db.commit().await?;
         Ok(ConversationTurn {
             session,
             turn: Turn {
                 boundary: "idle",
+                time,
                 status,
             },
             messages,

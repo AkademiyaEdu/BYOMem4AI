@@ -114,6 +114,8 @@ pub struct Memories {
 #[derive(Serialize, JsonSchema)]
 pub struct Body {
     pub path: String,
+    pub created_at: String,
+    pub updated_at: String,
     #[schemars(schema_with = "nullable_string")]
     pub content: Option<String>,
 }

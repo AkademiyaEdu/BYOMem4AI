@@ -148,6 +148,7 @@ impl Search {
             }
             let location = NodeRef {
                 path: node.path,
+                time: node.created_at,
                 summary: node.summary,
             };
             let body = node.content.as_deref().unwrap_or_default();
