@@ -1,11 +1,20 @@
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 
 use super::nullable_string;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListMemoryArgs {
+    /// Directories to browse in order. Use [{}] for the root at the default depth.
+    #[schemars(length(min = 1))]
+    pub queries: Vec<CatalogQuery>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogQuery {
     /// Parent path, e.g. project/BYOMem4AI. Defaults to the root (/).
     #[serde(default = "root")]
     pub path: String,
@@ -13,6 +22,17 @@ pub struct ListMemoryArgs {
     #[serde(default = "default_depth")]
     #[schemars(range(min = 1))]
     pub depth: i32,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Catalogs {
+    pub catalogs: Vec<Catalog>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Catalog {
+    pub path: String,
+    pub catalog: Map<String, Value>,
 }
 
 fn root() -> String {
