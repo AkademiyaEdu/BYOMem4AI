@@ -2,24 +2,31 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, Request, State, rejection::QueryRejection},
+    extract::{Request, State, rejection::JsonRejection},
     http::{StatusCode, header, uri::Authority},
     middleware::{self, Next},
     response::Response,
-    routing::{get, post},
+    routing::post,
 };
 use serde_json::{Value, json};
 
 use crate::{
     memory::MissingMemory,
     server::McpServer,
-    types::memory::{ListMemoryArgs, Memories},
+    types::{
+        memory::{Catalogs, ListMemoryArgs, Memories, ReadMemoryArgs},
+        search::IndexJobArgs,
+    },
 };
 
 type ApiError = (StatusCode, Json<Value>);
 
 fn error(status: StatusCode, message: impl ToString) -> ApiError {
     (status, Json(json!({ "error": message.to_string() })))
+}
+
+fn json_error(err: JsonRejection) -> ApiError {
+    error(err.status(), err.body_text())
 }
 
 fn memory_error(err: Box<dyn std::error::Error + Send + Sync>) -> ApiError {
@@ -35,12 +42,9 @@ fn memory_error(err: Box<dyn std::error::Error + Send + Sync>) -> ApiError {
 
 pub fn router(server: McpServer, allowed_hosts: Vec<String>) -> Router {
     Router::new()
-        .route("/api/memories", get(memories))
-        .route("/api/catalog", get(catalog))
-        .route(
-            "/api/sources/{source}/sessions/{session_id}/index-jobs",
-            post(index_job),
-        )
+        .route("/api/memories/read", post(memories))
+        .route("/api/catalog", post(catalog))
+        .route("/api/index-jobs", post(index_job))
         .with_state(server)
         .layer(middleware::from_fn_with_state(
             Arc::new(allowed_hosts),
@@ -87,35 +91,29 @@ async fn check_host(
 
 async fn memories(
     State(server): State<McpServer>,
-    Query(params): Query<Vec<(String, String)>>,
+    body: Result<Json<ReadMemoryArgs>, JsonRejection>,
 ) -> Result<Json<Memories>, ApiError> {
-    // A sequence preserves both ordering and duplicate path parameters.
-    let mut paths = Vec::with_capacity(params.len());
-    for (key, path) in params {
-        if key != "path" {
-            return Err(error(
-                StatusCode::BAD_REQUEST,
-                "Expected repeated path parameters",
-            ));
-        }
-        paths.push(path);
-    }
-    let memory = server
-        .memory()
-        .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e))?;
-    memory.read(&paths).await.map(Json).map_err(memory_error)
-}
-
-async fn catalog(
-    State(server): State<McpServer>,
-    query: Result<Query<ListMemoryArgs>, QueryRejection>,
-) -> Result<Json<Value>, ApiError> {
-    let Query(args) = query.map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
+    let Json(args) = body.map_err(json_error)?;
     let memory = server
         .memory()
         .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e))?;
     memory
-        .list(&args.path, args.depth)
+        .read(&args.paths)
+        .await
+        .map(Json)
+        .map_err(memory_error)
+}
+
+async fn catalog(
+    State(server): State<McpServer>,
+    body: Result<Json<ListMemoryArgs>, JsonRejection>,
+) -> Result<Json<Catalogs>, ApiError> {
+    let Json(args) = body.map_err(json_error)?;
+    let memory = server
+        .memory()
+        .map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, e))?;
+    memory
+        .list(&args.queries)
         .await
         .map(Json)
         .map_err(memory_error)
@@ -123,10 +121,14 @@ async fn catalog(
 
 async fn index_job(
     State(server): State<McpServer>,
-    Path((source, session_id)): Path<(String, String)>,
+    body: Result<Json<IndexJobArgs>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
-    if session_id.trim().is_empty() || session_id.contains('\0') {
-        return Err(error(StatusCode::BAD_REQUEST, "Invalid session ID"));
+    let Json(IndexJobArgs { source, session_id }) = body.map_err(json_error)?;
+    if source.trim().is_empty() || session_id.trim().is_empty() || session_id.contains('\0') {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Invalid source or session ID",
+        ));
     }
     server
         .source(&source)

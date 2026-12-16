@@ -10,8 +10,9 @@ use crate::{server::McpServer, types::memory::*};
 #[tool_router(router = memory_router, vis = "pub")]
 impl McpServer {
     #[tool(
-        description = "Browse long-term memory before reading or editing it. Returns only \
-        children and summaries. [name] has children; omit brackets from paths. A string is \
+        description = "Browse long-term memory before reading or editing it. Returns one \
+        catalog per query in request order, with only children and summaries. \
+        [name] has children; omit brackets from paths. A string is \
         a summary and null means no summary. Objects contain children and/or metadata: \
         __summary__ is the node summary, __no_content__ means it has no body. Even branches \
         can have bodies. Use read_memory for Markdown."
@@ -19,12 +20,12 @@ impl McpServer {
     async fn list_memory(
         &self,
         Parameters(args): Parameters<ListMemoryArgs>,
-    ) -> Result<CallToolResult, CallToolResult> {
+    ) -> Result<Json<Catalogs>, CallToolResult> {
         self.memory()
             .map_err(tool_error)?
-            .list(&args.path, args.depth)
+            .list(&args.queries)
             .await
-            .map(CallToolResult::structured)
+            .map(Json)
             .map_err(tool_error)
     }
 
