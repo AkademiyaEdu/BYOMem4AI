@@ -58,11 +58,16 @@ pub struct Session {
     pub id: String,
     #[schemars(schema_with = "nullable_string")]
     pub title: Option<String>,
+    pub created_at: String,
+    /// Last session update, including metadata changes such as renames.
+    pub updated_at: String,
 }
 
 #[derive(Serialize, JsonSchema)]
 pub struct Turn {
     pub boundary: &'static str,
+    /// Creation time of the first user or assistant message in the turn (UTC).
+    pub time: String,
     /// The recorded idle outcome, or "open" if the turn has no closing marker.
     pub status: String,
 }
@@ -71,6 +76,7 @@ pub struct Turn {
 pub struct Message {
     pub id: String,
     pub role: String,
+    /// Message creation time (UTC).
     pub time: String,
     pub contents: Vec<Content>,
 }

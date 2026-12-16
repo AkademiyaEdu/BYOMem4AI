@@ -15,15 +15,22 @@ pub async fn read_session(
     source: &str,
     session_id: &str,
 ) -> ReadResult<Session> {
-    let (id, title) = query_as("SELECT id, title FROM session_v2 WHERE id = $1")
-        .bind(session_id)
-        .fetch_optional(db)
-        .await?
-        .ok_or_else(|| format!("OpenCode session not found: {session_id} (source {source:?})"))?;
+    let (id, title, created_at, updated_at) = query_as(
+        "SELECT id, title,
+                strftime('%Y-%m-%dT%H:%M:%fZ', time_created / 1000.0, 'unixepoch'),
+                strftime('%Y-%m-%dT%H:%M:%fZ', time_updated / 1000.0, 'unixepoch')
+         FROM session_v2 WHERE id = $1",
+    )
+    .bind(session_id)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| format!("OpenCode session not found: {session_id} (source {source:?})"))?;
     Ok(Session {
         source: source.to_owned(),
         id,
         title,
+        created_at,
+        updated_at,
     })
 }
 

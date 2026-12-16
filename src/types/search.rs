@@ -56,12 +56,15 @@ pub struct TurnRef {
     pub message_id: String,
     #[schemars(schema_with = "super::nullable_string")]
     pub title: Option<String>,
+    /// Turn creation time (UTC), even if the matching text comes later.
     pub time: String,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct NodeRef {
     pub path: String,
+    /// Memory creation time (UTC), not the indexing time.
+    pub time: String,
     #[schemars(schema_with = "super::nullable_string")]
     pub summary: Option<String>,
 }

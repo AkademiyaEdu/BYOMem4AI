@@ -1,11 +1,8 @@
 use std::collections::HashSet;
 
-use sqlx::{AssertSqlSafe, query_as, query_scalar};
+use sqlx::{query_as, query_scalar};
 
-use super::{
-    OpenCode, ReadResult,
-    messages::{MESSAGE_COLUMNS, MessageRow, decode_messages},
-};
+use super::{OpenCode, ReadResult, turn::read_turn_messages};
 use crate::types::{conversation::Content, search::TurnRef};
 
 pub struct IndexedTurn {
@@ -65,11 +62,6 @@ impl OpenCode {
         .await?;
         // Completed turns are immutable. Read only missing intervals, and keep
         // unmatched old IDs for removal when the new chunks are published.
-        let sql = format!(
-            "SELECT {MESSAGE_COLUMNS} FROM session_message
-             WHERE session_id = $1 AND seq > $2 AND seq < $3
-               AND type IN ('user', 'assistant') ORDER BY seq"
-        );
         let mut turns = Vec::new();
         let mut previous = i64::MIN;
         for (idle_id, end) in boundaries {
@@ -77,15 +69,13 @@ impl OpenCode {
             if indexed.remove(&idle_id) {
                 continue;
             }
-            let rows = query_as::<_, MessageRow>(AssertSqlSafe(sql.as_str()))
-                .bind(session_id)
-                .bind(start)
-                .bind(end)
-                .fetch_all(&mut *db)
-                .await?;
-            let messages = decode_messages(&mut db, rows, false).await?;
+            let Some((time, messages)) =
+                read_turn_messages(&mut db, session_id, start, end, false).await?
+            else {
+                continue;
+            };
             let mut lines = Vec::new();
-            let mut location = None;
+            let mut message_id = None;
             for msg in messages {
                 let text = msg
                     .contents
@@ -99,20 +89,20 @@ impl OpenCode {
                 if text.trim().is_empty() {
                     continue;
                 }
-                location.get_or_insert_with(|| TurnRef {
-                    source: self.source.clone(),
-                    session_id: session_id.to_owned(),
-                    message_id: msg.id,
-                    title: title.clone(),
-                    time: msg.time,
-                });
+                message_id.get_or_insert(msg.id);
                 // PostgreSQL text (including jsonb strings) cannot contain NUL.
                 lines.push(format!("{}: {}", msg.role, text.trim().replace('\0', "�")));
             }
-            if let Some(location) = location {
+            if let Some(message_id) = message_id {
                 turns.push(IndexedTurn {
                     idle_id,
-                    location,
+                    location: TurnRef {
+                        source: self.source.clone(),
+                        session_id: session_id.to_owned(),
+                        message_id,
+                        title: title.clone(),
+                        time,
+                    },
                     text: lines.join("\n\n"),
                 });
             }
