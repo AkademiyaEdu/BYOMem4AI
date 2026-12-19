@@ -5,14 +5,21 @@ edition = "2024"
 publish = false
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+axum = { version = "0.8", default-features = false, features = [
+  "http1",
+  "tokio",
+  "json",
+] }
 base64 = "0.23"
 getrandom = "0.4"
 hex = "0.4"
 httpdate = "1"
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 pgvector = { version = "0.4.2", features = ["sqlx"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = [
+  "json",
+  "rustls-tls",
+] }
 rmcp = { version = "3.12.1", default-features = false, features = [
   "macros",
   "server",
@@ -36,5 +43,8 @@ subtle = "2"
 tokio = { version = "1", features = ["full"] }
 
 [dev-dependencies]
-rmcp = { version = "3.12.1", default-features = false, features = ["client", "transport-child-process"] }
+rmcp = { version = "3.12.1", default-features = false, features = [
+  "client",
+  "transport-child-process",
+] }
 tempfile = "3"
