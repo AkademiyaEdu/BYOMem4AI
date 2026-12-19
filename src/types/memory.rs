@@ -90,6 +90,24 @@ pub struct UpdateMemoryArgs {
         skip_serializing_if = "Option::is_none"
     )]
     pub append: Option<String>,
+    /// Exact replacements applied in order. Any failed match cancels the whole update.
+    #[serde(default, deserialize_with = "provided")]
+    #[schemars(
+        with = "Vec<MemoryEdit>",
+        length(min = 1),
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub edits: Option<Vec<MemoryEdit>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryEdit {
+    /// Non-empty text that must occur exactly once after preceding edits.
+    #[schemars(length(min = 1))]
+    pub old: String,
+    /// Replacement text. Use "" to delete, or include the old text to insert around it.
+    pub new: String,
 }
 
 fn provided<'de, T: Deserialize<'de>, D: Deserializer<'de>>(

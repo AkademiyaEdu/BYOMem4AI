@@ -1,6 +1,26 @@
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use super::{Memory, MemoryResult, node_path, resolve};
+use crate::types::memory::MemoryEdit;
+
+fn apply_edits(mut body: String, edits: &[MemoryEdit]) -> MemoryResult<String> {
+    for (index, edit) in edits.iter().enumerate() {
+        if edit.old.is_empty() {
+            return Err(format!("edits[{index}].old must not be empty").into());
+        }
+        let Some(start) = body.find(&edit.old) else {
+            return Err(format!("edits[{index}].old not found; reread the memory").into());
+        };
+        // Comparing first and last positions catches overlapping matches too.
+        if body.rfind(&edit.old) != Some(start) {
+            return Err(
+                format!("edits[{index}].old matches more than once; include more context").into(),
+            );
+        }
+        body.replace_range(start..start + edit.old.len(), &edit.new);
+    }
+    Ok(body)
+}
 
 async fn destination<'a>(
     db: &mut PgConnection,
@@ -68,20 +88,37 @@ impl Memory {
         &self,
         path: &str,
         summary: Option<Option<String>>,
-        content: Option<Option<String>>,
+        mut content: Option<Option<String>>,
         append: Option<String>,
+        edits: Option<Vec<MemoryEdit>>,
     ) -> MemoryResult<()> {
         let path = node_path(path)?;
-        if content.is_some() && append.is_some() {
-            return Err("Cannot supply both content and append".into());
+        let operations = [content.is_some(), append.is_some(), edits.is_some()];
+        match operations.into_iter().filter(|&set| set).count() {
+            0 if summary.is_none() => {
+                return Err("Provide summary, content, append or edits to update".into());
+            }
+            0 | 1 => {}
+            _ => return Err("Supply only one of content, append or edits".into()),
         }
         if append.as_deref() == Some("") {
             return Err("append must not be empty".into());
         }
-        if summary.is_none() && content.is_none() && append.is_none() {
-            return Err("Provide summary, content or append to update".into());
+        if edits.as_ref().is_some_and(Vec::is_empty) {
+            return Err("edits must not be empty".into());
         }
         let mut db = self.begin_write().await?;
+        if let Some(edits) = edits {
+            let body = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT content FROM memory WHERE id = memory_id($1) AND deleted_at IS NULL FOR UPDATE",
+            )
+            .bind(path)
+            .fetch_optional(&mut *db)
+            .await?
+            .ok_or_else(|| format!("Memory not found: {path}"))?
+            .ok_or_else(|| format!("Memory has no body to edit: {path}"))?;
+            content = Some(Some(apply_edits(body, &edits)?));
+        }
         let id = sqlx::query_scalar(
             "UPDATE memory SET
                 summary = CASE WHEN $2 THEN $3 ELSE summary END,
