@@ -1,3 +1,4 @@
+mod attachment;
 mod conversation;
 mod index;
 mod messages;
@@ -17,10 +18,12 @@ type ReadResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 pub struct OpenCode {
     source: String,
     pool: SqlitePool,
+    blobs_dir: PathBuf,
 }
 
 impl OpenCode {
-    pub fn new(source: String, db_path: PathBuf) -> Self {
+    pub fn new(source: String, db_path: PathBuf, blobs_dir: Option<PathBuf>) -> Self {
+        let blobs_dir = blobs_dir.unwrap_or_else(|| db_path.with_file_name("blobs"));
         let options = SqliteConnectOptions::new()
             .filename(db_path)
             .read_only(true);
@@ -29,7 +32,11 @@ impl OpenCode {
             .idle_timeout(None)
             .max_lifetime(None)
             .connect_lazy_with(options);
-        Self { source, pool }
+        Self {
+            source,
+            pool,
+            blobs_dir,
+        }
     }
 
     async fn begin_read(&self) -> ReadResult<Transaction<'static, Sqlite>> {

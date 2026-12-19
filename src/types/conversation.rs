@@ -33,6 +33,22 @@ pub struct GetTurnArgs {
     pub message_id: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadAttachmentArgs {
+    pub source: String,
+    pub session_id: String,
+    /// ID of the user message containing the attachment.
+    pub message_id: String,
+    /// Zero-based attachment index shown in the message's contents.
+    pub index: u32,
+}
+
+pub struct Attachment {
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct ConversationPage {
     pub session: Session,
@@ -86,6 +102,20 @@ pub struct Message {
 pub enum Content {
     Text {
         text: String,
+    },
+    Attachment {
+        index: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String", default)]
+        name: Option<String>,
+        mime: String,
+        /// Decoded size in bytes. Omitted if the attachment is unavailable.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "u64", default)]
+        size: Option<u64>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[schemars(default)]
+        unavailable: bool,
     },
     Tool {
         #[serde(skip_serializing_if = "Option::is_none")]

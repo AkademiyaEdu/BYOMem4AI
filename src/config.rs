@@ -49,7 +49,10 @@ pub struct MemoryConfig {
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum SourceConfig {
     #[serde(rename = "opencode")]
-    OpenCode { db_path: PathBuf },
+    OpenCode {
+        db_path: PathBuf,
+        blobs_dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -107,6 +110,7 @@ impl Config {
                 "opencode-main".into(),
                 SourceConfig::OpenCode {
                     db_path: PathBuf::from(path),
+                    blobs_dir: None,
                 },
             );
         }
@@ -127,14 +131,22 @@ impl Config {
             if name.trim().is_empty() {
                 return Err(format!("Source name is empty in {}", path.display()).into());
             }
-            let SourceConfig::OpenCode { db_path } = source;
-            if db_path.as_os_str().is_empty() {
-                return Err(
-                    format!("db_path for source {name:?} is empty in {}", path.display()).into(),
-                );
-            }
-            if db_path.is_relative() {
-                *db_path = directory.join(&db_path);
+            let SourceConfig::OpenCode { db_path, blobs_dir } = source;
+            for (key, value) in [
+                ("db_path", Some(db_path)),
+                ("blobs_dir", blobs_dir.as_mut()),
+            ] {
+                let Some(value) = value else { continue };
+                if value.as_os_str().is_empty() {
+                    return Err(format!(
+                        "{key} for source {name:?} is empty in {}",
+                        path.display()
+                    )
+                    .into());
+                }
+                if value.is_relative() {
+                    *value = directory.join(&value);
+                }
             }
         }
         Ok(config)

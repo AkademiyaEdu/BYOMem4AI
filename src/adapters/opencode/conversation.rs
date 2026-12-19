@@ -29,7 +29,9 @@ impl OpenCode {
         after: Option<&str>,
     ) -> ReadResult<ConversationPage> {
         let mut db = self.begin_read().await?;
-        let page = read_page(&mut db, &self.source, session_id, limit, before, after).await?;
+        let mut page = read_page(&mut db, &self.source, session_id, limit, before, after).await?;
+        self.append_attachments(&mut db, session_id, &mut page.messages)
+            .await?;
         db.commit().await?;
         Ok(page)
     }

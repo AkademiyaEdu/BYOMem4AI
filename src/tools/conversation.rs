@@ -1,8 +1,10 @@
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use rmcp::{
     handler::server::wrapper::{Json, Parameters},
-    model::CallToolResult,
+    model::{CallToolResult, ContentBlock, ResourceContents},
     tool, tool_router,
 };
+use sha2::{Digest, Sha256};
 
 use super::tool_error;
 use crate::{server::McpServer, types::conversation::*};
@@ -11,7 +13,8 @@ use crate::{server::McpServer, types::conversation::*};
 impl McpServer {
     #[tool(
         description = "Read original user and assistant messages from an OpenCode session in \
-        chronological order. Tool calls and tool-only messages are omitted. To inspect one \
+        chronological order. User attachments are listed by index; use read_attachment to \
+        retrieve one. Tool calls and tool-only messages are omitted. To inspect one \
         turn's tool calls, use get_turn with the same source and a returned message ID. With no \
         bounds, return the latest page. Bounds are exclusive message IDs. To page through an \
         interval, keep before unchanged and set after to newer until it is omitted. Use older \
@@ -41,7 +44,8 @@ impl McpServer {
 
     #[tool(
         description = "Get the OpenCode turn containing a particular message, including user \
-        prompts, assistant text, and tool calls with inputs, text outputs, and errors. Use \
+        prompts, attachment metadata, assistant text, and tool calls with inputs, text \
+        outputs, and errors. Use read_attachment to retrieve a user attachment. Use \
         read_conversation to find the message first. Turns use OpenCode's idle markers. \
         A turn with no closing marker includes messages through the end of the session."
     )]
@@ -56,4 +60,49 @@ impl McpServer {
             .map(Json)
             .map_err(tool_error)
     }
+
+    #[tool(
+        description = "Read one original user attachment by its index from read_conversation \
+        or get_turn. Returns an image, UTF-8 text, or an embedded binary resource. \
+        Skip attachments marked unavailable."
+    )]
+    async fn read_attachment(
+        &self,
+        Parameters(args): Parameters<ReadAttachmentArgs>,
+    ) -> Result<CallToolResult, CallToolResult> {
+        let file = self
+            .source(&args.source)
+            .map_err(tool_error)?
+            .read_attachment(&args.session_id, &args.message_id, args.index)
+            .await
+            .map_err(tool_error)?;
+        Ok(CallToolResult::success(vec![attachment_content(file)]))
+    }
+}
+
+fn attachment_content(Attachment { mime, bytes }: Attachment) -> ContentBlock {
+    let kind = mime
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if kind.starts_with("image/") && kind != "image/svg+xml" {
+        return ContentBlock::image(BASE64_STANDARD.encode(bytes), kind);
+    }
+    if (kind.starts_with("text/")
+        || kind.ends_with("+json")
+        || kind.ends_with("+xml")
+        || matches!(
+            kind.as_str(),
+            "application/json" | "application/xml" | "application/yaml" | "application/javascript"
+        ))
+        && let Ok(text) = str::from_utf8(&bytes)
+    {
+        return ContentBlock::text(text);
+    }
+    let uri = format!("urn:sha256:{}", hex::encode(Sha256::digest(&bytes)));
+    ContentBlock::resource(
+        ResourceContents::blob(BASE64_STANDARD.encode(bytes), uri).with_mime_type(mime),
+    )
 }
