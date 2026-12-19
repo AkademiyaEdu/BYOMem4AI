@@ -21,3 +21,6 @@ CREATE INDEX IF NOT EXISTS search_chunk_hash ON search_chunk (hash);
 
 CREATE INDEX IF NOT EXISTS search_chunk_session
     ON search_chunk (source, (location->>'session_id')) WHERE kind = 'conversation';
+
+CREATE INDEX IF NOT EXISTS search_chunk_time
+    ON search_chunk (kind, (location->>'time') COLLATE "C", source, document);
