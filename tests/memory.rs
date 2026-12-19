@@ -1,6 +1,7 @@
 mod common;
 
 use common::{Client, TestResult};
+use jiff::Timestamp;
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -25,34 +26,46 @@ async fn browse_and_read(pool: PgPool) -> TestResult {
         client.call("create_memory", args).await?;
     }
     assert_eq!(
-        client.call("list_memory", json!({})).await?,
-        json!({"[project]": {
-            "__no_content__": true, "__summary__": "项目",
-            "[A]": "简介", "B": {"__no_content__": true}
-        }})
-    );
-    assert_eq!(
         client
-            .call("list_memory", json!({"path":"project"}))
+            .call("list_memory", json!({"queries":[{}, {"path":"project"}]}))
             .await?,
-        json!({"[A]": {"__summary__": "简介", "计划": null}, "B": {"__no_content__": true}})
+        json!({"catalogs": [
+            {"path": "/", "catalog": {"[project]": {
+                "__no_content__": true, "__summary__": "项目",
+                "[A]": "简介", "B": {"__no_content__": true}
+            }}},
+            {"path": "project", "catalog": {
+                "[A]": {"__summary__": "简介", "计划": null}, "B": {"__no_content__": true}
+            }}
+        ]})
     );
     client
         .call("update_memory", json!({"path":"project/A","summary":null}))
         .await?;
+    let result = client
+        .call("read_memory", json!({"paths":["project/A","project"]}))
+        .await?;
+    let memories = result["memories"].as_array().unwrap();
+    assert_eq!(memories.len(), 2);
+    assert_eq!(memories[0]["path"], "project/A");
+    assert_eq!(memories[0]["content"], body);
+    assert_eq!(memories[1]["path"], "project");
+    assert_eq!(memories[1].get("content"), Some(&json!(null)));
+    for node in memories {
+        let created: Timestamp = node["created_at"].as_str().unwrap().parse()?;
+        let updated: Timestamp = node["updated_at"].as_str().unwrap().parse()?;
+        assert!(created <= updated);
+    }
     assert_eq!(
         client
-            .call("read_memory", json!({"paths":["project/A","project"]}))
+            .call(
+                "list_memory",
+                json!({"queries":[{"path":"project","depth":1}]}),
+            )
             .await?,
-        json!({"memories": [
-            {"path":"project/A", "content":body}, {"path":"project", "content":null}
+        json!({"catalogs": [
+            {"path":"project", "catalog":{"[A]":null,"B":{"__no_content__":true}}}
         ]})
-    );
-    assert_eq!(
-        client
-            .call("list_memory", json!({"path":"project","depth":1}))
-            .await?,
-        json!({"[A]":null,"B":{"__no_content__":true}})
     );
     client.0.cancel().await?;
     Ok(())
@@ -109,12 +122,13 @@ async fn move_and_delete_subtrees(pool: PgPool) -> TestResult {
         .await?;
     client.call("create_memory", json!({"path":"d"})).await?;
     assert_eq!(
-        client.call("list_memory", json!({"path":"d"})).await?,
-        json!({})
-    );
-    assert_eq!(
-        client.call("list_memory", json!({})).await?,
-        json!({"a":null, "d":{"__no_content__":true}})
+        client
+            .call("list_memory", json!({"queries":[{"path":"d"}, {}]}))
+            .await?,
+        json!({"catalogs": [
+            {"path":"d", "catalog":{}},
+            {"path":"/", "catalog":{"a":null, "d":{"__no_content__":true}}}
+        ]})
     );
     client.0.cancel().await?;
 
