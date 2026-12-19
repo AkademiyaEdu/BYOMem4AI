@@ -11,6 +11,10 @@ fn apply_edits(mut body: String, edits: &[MemoryEdit]) -> MemoryResult<String> {
         let Some(start) = body.find(&edit.old) else {
             return Err(format!("edits[{index}].old not found; reread the memory").into());
         };
+        if edit.replace_all {
+            body = body.replace(&edit.old, &edit.new);
+            continue;
+        }
         // Comparing first and last positions catches overlapping matches too.
         if body.rfind(&edit.old) != Some(start) {
             return Err(
