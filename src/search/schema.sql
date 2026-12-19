@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS search_chunk (
     PRIMARY KEY (kind, source, document, ordinal)
 );
 
+-- Forks copy turns under new document IDs. Keep each copy addressable for
+-- incremental updates, but group them together when serving search results.
+ALTER TABLE search_chunk
+    ADD COLUMN IF NOT EXISTS turn_key text,
+    ADD COLUMN IF NOT EXISTS forked_at bigint;
+
 CREATE INDEX IF NOT EXISTS search_chunk_hash ON search_chunk (hash);
 
 CREATE INDEX IF NOT EXISTS search_chunk_session

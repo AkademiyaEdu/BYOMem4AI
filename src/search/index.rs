@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, types::Json};
 use tokio::task::JoinSet;
 
@@ -176,9 +177,19 @@ impl Search {
         let session = source.session_index(id, indexed).await?;
         let mut rows = Vec::new();
         for turn in session.turns {
+            // Forks preserve the original time and text, but not the idle ID.
+            // Hash before splitting: different turns can share individual chunks.
+            let turn_key = hex::encode(
+                Sha256::new()
+                    .chain_update(&turn.location.time)
+                    .chain_update([0])
+                    .chain_update(&turn.text)
+                    .finalize(),
+            );
             for (ordinal, part) in chunk::split("", &turn.text).into_iter().enumerate() {
                 rows.push(json!({
                     "kind": "conversation", "source": turn.location.source, "document": turn.idle_id,
+                    "turn_key": turn_key, "forked_at": session.forked_at,
                     "ordinal": ordinal, "location": turn.location, "preview": part.preview,
                     "hash": self.provider.hash(&part.input), "input": part.input
                 }));
@@ -194,11 +205,14 @@ impl Search {
     async fn publish(db: &mut PgConnection) -> SearchResult<u64> {
         let changes = sqlx::query(
             "INSERT INTO search_chunk AS c
-             SELECT kind, source, document, ordinal, location, preview, hash FROM stage
+                (kind, source, document, ordinal, location, preview, hash, turn_key, forked_at)
+             SELECT kind, source, document, ordinal, location, preview, hash, turn_key, forked_at FROM stage
              ON CONFLICT (kind, source, document, ordinal) DO UPDATE
-             SET hash = excluded.hash, location = excluded.location, preview = excluded.preview
+             SET hash = excluded.hash, location = excluded.location, preview = excluded.preview,
+                 turn_key = excluded.turn_key, forked_at = excluded.forked_at
              WHERE c.hash <> excluded.hash OR c.location <> excluded.location
-                OR c.preview <> excluded.preview",
+                 OR c.preview <> excluded.preview OR c.turn_key IS DISTINCT FROM excluded.turn_key
+                 OR c.forked_at IS DISTINCT FROM excluded.forked_at",
         )
         .execute(db)
         .await?;

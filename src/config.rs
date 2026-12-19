@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     env,
     error::Error,
     fs,
@@ -67,6 +67,8 @@ pub enum SourceConfig {
     OpenCode {
         db_path: PathBuf,
         blobs_dir: Option<PathBuf>,
+        #[serde(default)]
+        exclude_agents: HashSet<String>,
     },
 }
 
@@ -126,6 +128,7 @@ impl Config {
                 SourceConfig::OpenCode {
                     db_path: PathBuf::from(path),
                     blobs_dir: None,
+                    exclude_agents: HashSet::new(),
                 },
             );
         }
@@ -146,7 +149,9 @@ impl Config {
             if name.trim().is_empty() {
                 return Err(format!("Source name is empty in {}", path.display()).into());
             }
-            let SourceConfig::OpenCode { db_path, blobs_dir } = source;
+            let SourceConfig::OpenCode {
+                db_path, blobs_dir, ..
+            } = source;
             for (key, value) in [
                 ("db_path", Some(db_path)),
                 ("blobs_dir", blobs_dir.as_mut()),

@@ -46,8 +46,12 @@ impl McpServer {
         let sources = sources
             .into_iter()
             .map(|(name, source)| {
-                let SourceConfig::OpenCode { db_path, blobs_dir } = source;
-                let adapter = OpenCode::new(name.clone(), db_path, blobs_dir);
+                let SourceConfig::OpenCode {
+                    db_path,
+                    blobs_dir,
+                    exclude_agents,
+                } = source;
+                let adapter = OpenCode::new(name.clone(), db_path, blobs_dir, exclude_agents);
                 (name, adapter)
             })
             .collect::<BTreeMap<_, _>>();

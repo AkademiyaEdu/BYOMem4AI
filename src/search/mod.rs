@@ -118,13 +118,17 @@ impl Search {
         let Some(limit) = limit else {
             return Ok(None);
         };
+        // Prefer the original session, then the oldest surviving fork. Memory
+        // nodes have no turn key and remain distinct by document ID.
         let Some(query) = &filter.vector else {
             let rows = sqlx::query_as::<_, (Json<T>, String)>(
-                r#"SELECT location, preview FROM search_chunk
+                r#"SELECT DISTINCT ON ((location->>'time') COLLATE "C", source, COALESCE(turn_key, document))
+                          location, preview FROM search_chunk
                    WHERE kind = $1 AND ordinal = 0 AND ($2::text IS NULL OR source = $2)
                      AND ($3::text IS NULL OR (location->>'time') COLLATE "C" >= $3)
                      AND ($4::text IS NULL OR (location->>'time') COLLATE "C" < $4)
-                   ORDER BY (location->>'time') COLLATE "C", source, document
+                   ORDER BY (location->>'time') COLLATE "C", source, COALESCE(turn_key, document),
+                            forked_at NULLS FIRST, document
                    LIMIT NULLIF($5, 0)"#,
             )
             .bind(kind)
@@ -148,13 +152,14 @@ impl Search {
         // only after LIMIT, so they never have to be sorted or spilled to disk.
         let rows = sqlx::query_as::<_, (Json<T>, String, f64)>(
             r#"WITH ranked AS (
-                SELECT DISTINCT ON (c.source, c.document)
+                SELECT DISTINCT ON (c.source, COALESCE(c.turn_key, c.document))
                        c.source, c.document, c.ordinal, e.embedding <=> $1 AS distance
                 FROM search_chunk c JOIN search_embedding e ON e.hash = c.hash
                 WHERE c.kind = $2 AND ($3::text IS NULL OR c.source = $3)
                   AND ($5::text IS NULL OR (c.location->>'time') COLLATE "C" >= $5)
                   AND ($6::text IS NULL OR (c.location->>'time') COLLATE "C" < $6)
-                ORDER BY c.source, c.document, distance, c.ordinal
+                ORDER BY c.source, COALESCE(c.turn_key, c.document), distance,
+                         c.forked_at NULLS FIRST, c.document, c.ordinal
              ), best AS (
                 SELECT * FROM ranked ORDER BY distance, source, document LIMIT $4
              )
