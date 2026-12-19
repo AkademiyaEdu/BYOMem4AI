@@ -82,10 +82,20 @@ pub struct UpdateMemoryArgs {
         skip_serializing_if = "Option::is_none"
     )]
     pub content: Option<Option<String>>,
+    /// Markdown to append after a blank line, or the first body if empty. Omit content.
+    #[serde(default, deserialize_with = "provided")]
+    #[schemars(
+        with = "String",
+        length(min = 1),
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub append: Option<String>,
 }
 
-fn provided<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
-    Option::<String>::deserialize(value).map(Some)
+fn provided<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    value: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
 #[derive(Deserialize, JsonSchema)]
