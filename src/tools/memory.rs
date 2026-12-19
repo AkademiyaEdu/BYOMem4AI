@@ -63,10 +63,12 @@ impl McpServer {
 
     #[tool(
         description = "Update one existing memory atomically. Choose at most one body operation: \
-        edits for ordered, unique text replacements, append to add Markdown without reading \
-        first, or content to replace the whole body after reading it. If a match fails, reread \
-        before retrying. Summary can be updated separately or with any operation. Pass null \
-        to clear summary or content. Children are preserved."
+        edits for ordered literal replacements, append to add Markdown without reading first, \
+        or content to replace the whole body after reading it. Each edit requires a unique \
+        match by default. Dangerous: use replace_all only after reading the full body and \
+        verifying every match should change. If a match fails, reread before retrying. \
+        Summary can be updated separately or with any operation. Pass null to clear summary \
+        or content. Children are preserved."
     )]
     async fn update_memory(
         &self,

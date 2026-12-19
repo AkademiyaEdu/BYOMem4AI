@@ -103,11 +103,15 @@ pub struct UpdateMemoryArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryEdit {
-    /// Non-empty text that must occur exactly once after preceding edits.
+    /// Non-empty text that must match after preceding edits. Must be unique by default.
     #[schemars(length(min = 1))]
     pub old: String,
     /// Replacement text. Use "" to delete, or include the old text to insert around it.
     pub new: String,
+    /// Dangerous: replace every non-overlapping match in this node's body, including in
+    /// unrelated sections. Read the full body first and verify every match should change.
+    #[serde(default)]
+    pub replace_all: bool,
 }
 
 fn provided<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
