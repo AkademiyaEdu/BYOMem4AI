@@ -10,11 +10,19 @@ use axum::{
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
 use hex::FromHex;
 use sha2::{Digest, Sha256};
-use subtle::{Choice, ConstantTimeEq};
+use subtle::{ConditionallySelectable, ConstantTimeEq};
 
 use crate::config::AuthConfig;
 
 type TokenHash = [u8; 32];
+
+#[derive(Clone)]
+pub struct TokenName(pub Arc<str>);
+
+struct Token {
+    name: TokenName,
+    hash: TokenHash,
+}
 
 pub fn generate_token() -> Result<(), getrandom::Error> {
     let mut bytes = [0; 36];
@@ -47,7 +55,7 @@ pub fn protect(
         );
     }
 
-    let mut hashes = Vec::new();
+    let mut tokens = Vec::new();
     for (name, value) in auth.tokens {
         if name.trim().is_empty() {
             return Err("HTTP token names cannot be empty".into());
@@ -58,10 +66,13 @@ pub fn protect(
             .ok_or_else(|| {
                 format!("Expected sha256:<64 hex digits> for http.auth.tokens.{name}")
             })?;
-        hashes.push(hash);
+        tokens.push(Token {
+            name: TokenName(name.into()),
+            hash,
+        });
     }
     Ok(app.layer(middleware::from_fn_with_state(
-        Arc::<[TokenHash]>::from(hashes),
+        Arc::<[Token]>::from(tokens),
         authorize,
     )))
 }
@@ -80,27 +91,28 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
 }
 
 async fn authorize(
-    State(hashes): State<Arc<[TokenHash]>>,
+    State(tokens): State<Arc<[Token]>>,
     mut request: Request,
     next: Next,
 ) -> Response {
-    let valid = bearer_token(request.headers()).is_some_and(|token| {
+    let matched = bearer_token(request.headers()).and_then(|token| {
         let digest = Sha256::digest(token.as_bytes());
         // Compare each hash in constant time and combine the results without
         // short-circuiting. `any()` could reveal which token matched by timing.
-        let mut matched = Choice::from(0);
-        for hash in hashes.iter() {
-            matched |= hash.ct_eq(digest.as_slice());
+        let mut index = u64::MAX;
+        for (i, entry) in tokens.iter().enumerate() {
+            index.conditional_assign(&(i as u64), entry.hash.ct_eq(digest.as_slice()));
         }
-        bool::from(matched)
+        tokens.get(index as usize)
     });
-    if !valid {
+    let Some(token) = matched else {
         return (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, "Bearer")],
         )
             .into_response();
-    }
+    };
     request.headers_mut().remove(header::AUTHORIZATION);
+    request.extensions_mut().insert(token.name.clone());
     next.run(request).await
 }

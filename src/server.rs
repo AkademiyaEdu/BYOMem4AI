@@ -1,9 +1,14 @@
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 
+use axum::http::request::Parts;
 use rmcp::{
-    ServerHandler, ServiceExt,
+    ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
     handler::server::router::tool::ToolRouter,
-    model::{Implementation, ServerCapabilities, ServerConfig},
+    model::{
+        DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
+        ServerCapabilities, ServerConfig,
+    },
+    service::RequestContext,
     tool_handler,
     transport::{
         stdio,
@@ -17,7 +22,7 @@ use tokio::{net::TcpListener, task::JoinSet};
 use crate::{
     adapters::opencode::OpenCode,
     api, auth,
-    config::{HttpConfig, SearchConfig, SourceConfig},
+    config::{HttpConfig, McpConfig, SearchConfig, SourceConfig},
     memory::Memory,
     search::Search,
 };
@@ -27,6 +32,7 @@ pub struct McpServer {
     sources: Arc<BTreeMap<String, OpenCode>>,
     memory: Option<Memory>,
     pub search: Option<Arc<Search>>,
+    mcp: Arc<McpConfig>,
     tool_router: Arc<ToolRouter<Self>>,
 }
 
@@ -35,6 +41,7 @@ impl McpServer {
         sources: BTreeMap<String, SourceConfig>,
         memory: Option<Memory>,
         search: Option<SearchConfig>,
+        mcp: McpConfig,
     ) -> Result<Self, Box<dyn Error>> {
         let sources = sources
             .into_iter()
@@ -56,10 +63,45 @@ impl McpServer {
         };
         Ok(Self {
             sources,
+            mcp: Arc::new(mcp),
             tool_router: Arc::new(Self::tool_router(memory.is_some(), search.is_some())),
             memory,
             search,
         })
+    }
+
+    async fn instructions(&self, context: &RequestContext<RoleServer>) -> Option<String> {
+        let config = &self.mcp.instructions;
+        let paths = context
+            .extensions
+            .get::<Parts>()
+            .and_then(|parts| parts.extensions.get::<auth::TokenName>())
+            .and_then(|name| config.by_token.get(name.0.as_ref()))
+            .unwrap_or(&config.default);
+        if paths.is_empty() {
+            return None;
+        }
+
+        // Keep the server reachable even when its instruction nodes need repair.
+        let Some(memory) = &self.memory else {
+            eprintln!("MCP instructions require memory.database_url");
+            return None;
+        };
+        let nodes = match memory.read_available(paths).await {
+            Ok(nodes) => nodes,
+            Err(err) => {
+                eprintln!("Failed to load MCP instructions: {err}");
+                return None;
+            }
+        };
+        let text = nodes
+            .memories
+            .into_iter()
+            .filter_map(|node| node.content)
+            .filter(|body| !body.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        (!text.is_empty()).then_some(text)
     }
 
     pub fn memory(&self) -> Result<&Memory, &'static str> {
@@ -152,5 +194,28 @@ impl ServerHandler for McpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("BYOMem4AI", env!("CARGO_PKG_VERSION")))
+    }
+
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, McpError> {
+        context.peer.set_peer_info(request.clone());
+        let mut result = self.negotiate_initialize(&request)?;
+        result.instructions = self.instructions(&context).await;
+        Ok(result)
+    }
+
+    async fn discover(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, McpError> {
+        let mut result = DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info(),
+        );
+        result.instructions = self.instructions(&context).await;
+        Ok(result)
     }
 }
