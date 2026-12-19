@@ -18,6 +18,14 @@ struct Entry {
 
 impl Memory {
     pub async fn read(&self, paths: &[String]) -> MemoryResult<Memories> {
+        self.read_inner(paths, false).await
+    }
+
+    pub async fn read_available(&self, paths: &[String]) -> MemoryResult<Memories> {
+        self.read_inner(paths, true).await
+    }
+
+    async fn read_inner(&self, paths: &[String], skip_missing: bool) -> MemoryResult<Memories> {
         if paths.is_empty() {
             return Err("Provide at least one memory path".into());
         }
@@ -40,6 +48,10 @@ impl Memory {
         let mut memories = Vec::with_capacity(rows.len());
         for (path, content, created_at, updated_at) in rows {
             let (Some(created_at), Some(updated_at)) = (created_at, updated_at) else {
+                if skip_missing {
+                    eprintln!("Warning: skipping missing memory node {path:?}");
+                    continue;
+                }
                 return Err(MissingMemory(path).into());
             };
             memories.push(Body {

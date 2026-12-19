@@ -20,6 +20,21 @@ pub struct Config {
     pub memory: Option<MemoryConfig>,
     pub search: Option<SearchConfig>,
     pub http: Option<HttpConfig>,
+    #[serde(default)]
+    pub mcp: McpConfig,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpConfig {
+    pub instructions: InstructionsConfig,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InstructionsConfig {
+    pub default: Vec<String>,
+    pub by_token: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
