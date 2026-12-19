@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use sqlx::{query_as, query_scalar};
+use sqlx::{SqliteConnection, query_as, query_scalar, types::Json};
 
 use super::{OpenCode, ReadResult, turn::read_turn_messages};
 use crate::types::{conversation::Content, search::TurnRef};
@@ -13,11 +13,61 @@ pub struct IndexedTurn {
 
 pub struct SessionIndex {
     pub title: Option<String>,
+    pub forked_at: Option<i64>,
     pub removed: HashSet<String>,
     pub turns: Vec<IndexedTurn>,
 }
 
+#[derive(Default, sqlx::FromRow)]
+#[sqlx(default)]
+struct SessionRow {
+    title: Option<String>,
+    parent_id: Option<String>,
+    agent: Option<String>,
+    fork_session_id: Option<String>,
+    time_created: i64,
+}
+
 impl OpenCode {
+    async fn indexable_session(
+        &self,
+        db: &mut SqliteConnection,
+        session_id: &str,
+    ) -> ReadResult<Option<SessionRow>> {
+        let Some(session) = query_as::<_, SessionRow>("SELECT * FROM session_v2 WHERE id = $1")
+            .bind(session_id)
+            .fetch_optional(&mut *db)
+            .await?
+        else {
+            return Ok(None);
+        };
+        // Subagents have a parent; user forks only have a fork_session_id.
+        if session.parent_id.is_some() {
+            return Ok(None);
+        }
+        if self.exclude_agents.is_empty() {
+            return Ok(Some(session));
+        }
+        if let Some(agent) = &session.agent
+            && self.exclude_agents.contains(agent)
+        {
+            return Ok(None);
+        }
+        // The selected agent may be unset or have changed since a private turn.
+        let excluded = query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                SELECT 1 FROM session_message
+                WHERE session_id = $1 AND type = 'assistant'
+                  AND json_extract(data, '$.agent') IN (SELECT value FROM json_each($2))
+            )",
+        )
+        .bind(session_id)
+        .bind(Json(&self.exclude_agents))
+        .fetch_one(db)
+        .await?;
+        Ok((!excluded).then_some(session))
+    }
+
     pub async fn session_ids(&self) -> ReadResult<Vec<String>> {
         let mut db = self.begin_read().await?;
         let ids = query_scalar("SELECT id FROM session_v2")
@@ -33,19 +83,17 @@ impl OpenCode {
         mut indexed: HashSet<String>,
     ) -> ReadResult<SessionIndex> {
         let mut db = self.begin_read().await?;
-        let title = query_scalar::<_, Option<String>>("SELECT title FROM session_v2 WHERE id = $1")
-            .bind(session_id)
-            .fetch_optional(&mut *db)
-            .await?;
-        let Some(title) = title else {
+        let Some(session) = self.indexable_session(&mut db, session_id).await? else {
             // An absent session is a deletion. Database errors must never take this path.
             return Ok(SessionIndex {
                 title: None,
+                forked_at: None,
                 removed: indexed,
                 turns: Vec::new(),
             });
         };
-        let title = title.map(|s| s.replace('\0', "�"));
+        let title = session.title.map(|s| s.replace('\0', "�"));
+        let forked_at = session.fork_session_id.map(|_| session.time_created);
         // A staged revert hides the suffix before OpenCode physically deletes it.
         let boundaries = query_as::<_, (String, i64)>(
             "SELECT id, seq FROM session_message
@@ -110,6 +158,7 @@ impl OpenCode {
         db.commit().await?;
         Ok(SessionIndex {
             title,
+            forked_at,
             removed: indexed,
             turns,
         })

@@ -5,7 +5,7 @@ mod messages;
 mod parts;
 mod turn;
 
-use std::{error::Error, path::PathBuf};
+use std::{collections::HashSet, error::Error, path::PathBuf};
 
 use sqlx::{
     Sqlite, SqlitePool, Transaction,
@@ -19,10 +19,16 @@ pub struct OpenCode {
     source: String,
     pool: SqlitePool,
     blobs_dir: PathBuf,
+    exclude_agents: HashSet<String>,
 }
 
 impl OpenCode {
-    pub fn new(source: String, db_path: PathBuf, blobs_dir: Option<PathBuf>) -> Self {
+    pub fn new(
+        source: String,
+        db_path: PathBuf,
+        blobs_dir: Option<PathBuf>,
+        exclude_agents: HashSet<String>,
+    ) -> Self {
         let blobs_dir = blobs_dir.unwrap_or_else(|| db_path.with_file_name("blobs"));
         let options = SqliteConnectOptions::new()
             .filename(db_path)
@@ -36,6 +42,7 @@ impl OpenCode {
             source,
             pool,
             blobs_dir,
+            exclude_agents,
         }
     }
 
