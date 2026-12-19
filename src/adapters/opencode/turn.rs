@@ -74,9 +74,12 @@ impl OpenCode {
         .await?;
         let (end_seq, status) = next_idle.unwrap_or_else(|| (i64::MAX, "open".to_owned()));
 
-        let (time, messages) = read_turn_messages(&mut db, session_id, start_seq, end_seq, true)
-            .await?
-            .ok_or("No user or assistant message in turn")?;
+        let (time, mut messages) =
+            read_turn_messages(&mut db, session_id, start_seq, end_seq, true)
+                .await?
+                .ok_or("No user or assistant message in turn")?;
+        self.append_attachments(&mut db, session_id, &mut messages)
+            .await?;
         db.commit().await?;
         Ok(ConversationTurn {
             session,
