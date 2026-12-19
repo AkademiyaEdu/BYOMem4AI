@@ -134,3 +134,7 @@ MCP 客户端使用 Streamable HTTP
 2. 将路径依次填入 `mcp.instructions.default`
 
 要为某个 Token 单独配置，请配置 `mcp.instructions.by_token.<名称>`
+
+## 许可证
+
+见 [LICENSE](./LICENSE)

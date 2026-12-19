@@ -132,3 +132,7 @@ BYOMem4AI can send selected memories to your AI as MCP server instructions. Thes
 2. List their paths in `mcp.instructions.default` in the order you want them to appear.
 
 To set different instructions for a particular token, use `mcp.instructions.by_token.<name>`.
+
+## LICENSE
+
+See [LICENSE](./LICENSE).
