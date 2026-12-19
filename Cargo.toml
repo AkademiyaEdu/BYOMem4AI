@@ -1,8 +1,13 @@
 [package]
 name = "byomem4ai"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
-publish = false
+description = "Bring your own memory for AI"
+license = "GPL-3.0-only"
+repository = "https://github.com/AkademiyaEdu/BYOMem4AI"
+readme = "README.en.md"
+keywords = ["ai", "memory", "mcp", "opencode", "pgvector"]
+exclude = ["/notes", "/.envrc", "/flake.nix", "/flake.lock"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = [
