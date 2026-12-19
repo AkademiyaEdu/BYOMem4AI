@@ -69,23 +69,39 @@ impl Memory {
         path: &str,
         summary: Option<Option<String>>,
         content: Option<Option<String>>,
+        append: Option<String>,
     ) -> MemoryResult<()> {
         let path = node_path(path)?;
-        if summary.is_none() && content.is_none() {
-            return Err("Provide summary or content to update".into());
+        if content.is_some() && append.is_some() {
+            return Err("Cannot supply both content and append".into());
+        }
+        if append.as_deref() == Some("") {
+            return Err("append must not be empty".into());
+        }
+        if summary.is_none() && content.is_none() && append.is_none() {
+            return Err("Provide summary, content or append to update".into());
         }
         let mut db = self.begin_write().await?;
         let id = sqlx::query_scalar(
-            "UPDATE memory SET summary = CASE WHEN $2 THEN $3 ELSE summary END,
-                               content = CASE WHEN $4 THEN $5 ELSE content END,
-                               updated_at = now()
-              WHERE id = memory_id($1) AND deleted_at IS NULL RETURNING id",
+            "UPDATE memory SET
+                summary = CASE WHEN $2 THEN $3 ELSE summary END,
+                content = CASE
+                    WHEN $4 THEN $5
+                    WHEN $6::text IS NULL THEN content
+                    WHEN content IS NULL OR content = '' THEN $6
+                    WHEN right(content, 2) = E'\\n\\n' THEN content || $6
+                    WHEN right(content, 1) = E'\\n' THEN content || E'\\n' || $6
+                    ELSE content || E'\\n\\n' || $6
+                END,
+                updated_at = now()
+             WHERE id = memory_id($1) AND deleted_at IS NULL RETURNING id",
         )
         .bind(path)
         .bind(summary.is_some())
         .bind(summary.flatten())
         .bind(content.is_some())
         .bind(content.flatten())
+        .bind(append)
         .fetch_optional(&mut *db)
         .await?
         .ok_or_else(|| format!("Memory not found: {path}"))?;

@@ -62,8 +62,9 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Update one existing memory. Read it first. Replace only supplied fields; \
-        omit a field to keep it, or pass null to clear it. Children are preserved."
+        description = "Update one existing memory. Use append to add Markdown without reading \
+        the body first. Otherwise read before replacing content. Never supply both append and \
+        content. Omit summary or content to keep it, or pass null to clear it. Children are preserved."
     )]
     async fn update_memory(
         &self,
@@ -71,7 +72,7 @@ impl McpServer {
     ) -> Result<CallToolResult, CallToolResult> {
         self.memory()
             .map_err(tool_error)?
-            .update(&args.path, args.summary, args.content)
+            .update(&args.path, args.summary, args.content, args.append)
             .await
             .map_err(tool_error)?;
         Ok(tool_success(format!("Updated {}", args.path)))
