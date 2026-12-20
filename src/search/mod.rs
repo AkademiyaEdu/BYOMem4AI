@@ -6,13 +6,15 @@ mod provider;
 use std::{
     collections::BTreeMap,
     error::Error,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use jiff::{RoundMode, Timestamp, TimestampRound, Unit};
 use pgvector::Vector;
 use serde::de::DeserializeOwned;
 use sqlx::{PgPool, types::Json};
+use tokio::time::sleep;
 
 use self::{jobs::Jobs, provider::Provider};
 use crate::{
@@ -41,12 +43,18 @@ fn time_bound(time: Timestamp) -> SearchResult<String> {
     Ok(format!("{time:.3}"))
 }
 
+enum IndexState {
+    Building,
+    Retrying,
+    Ready,
+}
+
 pub struct Search {
     pool: PgPool,
     provider: Arc<Provider>,
     batch_size: u16,
     concurrency: usize,
-    ready: OnceLock<bool>,
+    state: Mutex<IndexState>,
     jobs: Jobs,
 }
 
@@ -56,35 +64,38 @@ impl Search {
         memory: &Memory,
         sources: Arc<BTreeMap<String, OpenCode>>,
     ) -> Result<Arc<Self>, Box<dyn Error>> {
+        let retry_ms = config.retry_interval_ms.map_or(5000, |n| n.get());
         let search = Arc::new(Self {
             pool: memory.pool.clone(),
             batch_size: config.batch_size.map_or(32, |n| n.get()),
             concurrency: config.concurrency.map_or(12, |n| usize::from(n.get())),
             provider: Arc::new(Provider::new(config)?),
-            ready: OnceLock::new(),
+            state: Mutex::new(IndexState::Building),
             jobs: Jobs::default(),
         });
         let memory = memory.clone();
         let worker = search.clone();
         tokio::spawn(async move {
-            let result = worker.build(&memory, &sources).await;
-            let _ = worker.ready.set(result.is_ok());
-            if let Err(error) = result {
-                eprintln!("Search indexing failed: {error}");
-                return;
+            while let Err(error) = worker.build(&memory, &sources).await {
+                *worker.state.lock().unwrap() = IndexState::Retrying;
+                eprintln!("Search indexing failed: {error}; retrying in {retry_ms} ms");
+                sleep(Duration::from_millis(retry_ms)).await;
             }
+            *worker.state.lock().unwrap() = IndexState::Ready;
             worker.run_jobs(&memory, &sources).await;
         });
         Ok(search)
     }
 
     pub async fn query(&self, args: SearchArgs) -> SearchResult<SearchResults> {
-        match self.ready.get() {
-            None => return Err("Search index is still building; retry later".into()),
-            Some(false) => {
-                return Err("Search indexing failed; check server logs and restart".into());
+        match *self.state.lock().unwrap() {
+            IndexState::Building => {
+                return Err("Search index is still building; retry later".into());
             }
-            Some(true) => {}
+            IndexState::Retrying => {
+                return Err("Search indexing failed; retrying automatically".into());
+            }
+            IndexState::Ready => {}
         }
         let filter = SearchFilter {
             since: args.since.map(time_bound).transpose()?,

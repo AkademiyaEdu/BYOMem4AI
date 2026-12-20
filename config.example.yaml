@@ -28,6 +28,7 @@ sources:
 #   batch_size: 32           # Texts per embedding request.
 #   concurrency: 12          # Maximum concurrent indexing requests.
 #   max_rps: 10              # Requests per second. Set to null to disable the limit.
+#   retry_interval_ms: 5000  # Wait between failed startup index builds (milliseconds).
 
 # HTTP replaces stdio and serves /mcp and the endpoints under /api/.
 # http:

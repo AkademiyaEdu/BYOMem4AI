@@ -4,7 +4,7 @@ use std::{
     error::Error,
     fs,
     net::{Ipv4Addr, SocketAddr},
-    num::NonZeroU16,
+    num::{NonZeroU16, NonZeroU64},
     path::{Path, PathBuf},
 };
 
@@ -45,6 +45,7 @@ pub struct SearchConfig {
     pub api_key: Option<String>,
     pub batch_size: Option<NonZeroU16>,
     pub concurrency: Option<NonZeroU16>,
+    pub retry_interval_ms: Option<NonZeroU64>,
     // Explicit null disables pacing for local providers.
     #[serde(default = "default_max_rps")]
     pub max_rps: Option<NonZeroU16>,
