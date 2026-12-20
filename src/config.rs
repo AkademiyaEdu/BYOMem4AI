@@ -45,7 +45,6 @@ pub struct SearchConfig {
     pub api_key: Option<String>,
     pub batch_size: Option<NonZeroU16>,
     pub concurrency: Option<NonZeroU16>,
-    pub retry_interval_ms: Option<NonZeroU64>,
     // Explicit null disables pacing for local providers.
     #[serde(default = "default_max_rps")]
     pub max_rps: Option<NonZeroU16>,
@@ -59,6 +58,7 @@ fn default_max_rps() -> Option<NonZeroU16> {
 #[serde(deny_unknown_fields)]
 pub struct MemoryConfig {
     pub database_url: String,
+    pub retry_interval_ms: Option<NonZeroU64>,
 }
 
 #[derive(Deserialize)]

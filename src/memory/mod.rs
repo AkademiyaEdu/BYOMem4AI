@@ -6,10 +6,15 @@ use std::{
     collections::HashSet,
     error::Error,
     fmt,
+    io::ErrorKind,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, migrate::MigrateError};
+use tokio::time::sleep;
+
+use crate::config::MemoryConfig;
 
 type MemoryResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -27,15 +32,58 @@ impl Error for MissingMemory {}
 #[derive(Clone)]
 pub struct Memory {
     pub pool: PgPool,
+    pub retry_interval: Duration,
     dirty: Option<Arc<Mutex<HashSet<i64>>>>,
 }
 
+pub fn is_connection_error(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::PoolTimedOut => true,
+        sqlx::Error::Io(err) => matches!(
+            err.kind(),
+            ErrorKind::NotFound // PostgreSQL hasn't created its Unix socket yet.
+                | ErrorKind::ConnectionRefused
+                | ErrorKind::ConnectionReset
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::NotConnected
+                | ErrorKind::BrokenPipe
+                | ErrorKind::UnexpectedEof
+                | ErrorKind::TimedOut
+                | ErrorKind::HostUnreachable
+                | ErrorKind::NetworkUnreachable
+                | ErrorKind::NetworkDown
+        ),
+        sqlx::Error::Database(err) => matches!(
+            err.code().as_deref(),
+            Some("08000" | "08001" | "08003" | "08006") // Connection lost or unavailable.
+                | Some("53300") // Too many connections.
+                | Some("57P01" | "57P02" | "57P03" | "57P05") // Shutdown, startup or idle timeout.
+        ),
+        _ => false,
+    }
+}
+
 impl Memory {
-    pub async fn connect(database_url: &str, track_changes: bool) -> Result<Self, Box<dyn Error>> {
-        let pool = PgPool::connect(database_url).await?;
-        sqlx::migrate!().run(&pool).await?;
+    pub async fn connect(
+        config: MemoryConfig,
+        track_changes: bool,
+    ) -> Result<Self, Box<dyn Error>> {
+        let retry_ms = config.retry_interval_ms.map_or(5000, |n| n.get());
+        let retry_interval = Duration::from_millis(retry_ms);
+        // The migrator acquires the first connection, so the same retry covers both steps.
+        let pool = PgPool::connect_lazy(&config.database_url)?;
+        while let Err(error) = sqlx::migrate!().run(&pool).await {
+            match &error {
+                MigrateError::Execute(err) | MigrateError::ExecuteMigration(err, _)
+                    if is_connection_error(err) => {}
+                _ => return Err(error.into()),
+            }
+            eprintln!("PostgreSQL connection failed: {error}; retrying in {retry_ms} ms");
+            sleep(retry_interval).await;
+        }
         Ok(Self {
             pool,
+            retry_interval,
             dirty: track_changes.then(Default::default),
         })
     }

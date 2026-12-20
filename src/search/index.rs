@@ -35,7 +35,12 @@ impl Search {
         let mut db = self.prepare(true).await?;
         self.stage_memories(&mut db, memory, None).await?;
         for source in sources.values() {
-            for id in source.session_ids().await? {
+            // Keep SQLite errors distinct from PostgreSQL failures during startup.
+            let ids = source
+                .session_ids()
+                .await
+                .map_err(|err| format!("Cannot list OpenCode sessions: {err}"))?;
+            for id in ids {
                 self.stage_session(&mut db, source, &id, HashSet::new())
                     .await?;
             }
@@ -174,7 +179,10 @@ impl Search {
         id: &str,
         indexed: HashSet<String>,
     ) -> SearchResult<(Vec<String>, Option<String>)> {
-        let session = source.session_index(id, indexed).await?;
+        let session = source
+            .session_index(id, indexed)
+            .await
+            .map_err(|err| format!("Cannot read OpenCode session {id}: {err}"))?;
         let mut rows = Vec::new();
         for turn in session.turns {
             // Forks preserve the original time and text, but not the idle ID.

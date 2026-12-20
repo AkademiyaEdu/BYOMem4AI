@@ -19,9 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     let memory = match config.memory {
-        Some(memory) => {
-            Some(memory::Memory::connect(&memory.database_url, config.search.is_some()).await?)
-        }
+        Some(memory) => Some(memory::Memory::connect(memory, config.search.is_some()).await?),
         None => None,
     };
     let server = McpServer::new(config.sources, memory, config.search, config.mcp)?;
