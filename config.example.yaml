@@ -18,6 +18,7 @@ sources:
 # BYOMem4AI runs migrations at startup.
 # memory:
 #   database_url: "postgresql://byomem4ai:password@127.0.0.1:5432/byomem4ai"
+#   retry_interval_ms: 5000  # Delay after a PostgreSQL connection failure during startup.
 
 # Search requires memory. Run `CREATE EXTENSION vector;` in the same database.
 # BYOMem4AI sends text for indexing and semantic queries to <base_url>/embeddings.
@@ -28,7 +29,6 @@ sources:
 #   batch_size: 32           # Texts per embedding request.
 #   concurrency: 12          # Maximum concurrent indexing requests.
 #   max_rps: 10              # Requests per second. Set to null to disable the limit.
-#   retry_interval_ms: 5000  # Wait between failed startup index builds (milliseconds).
 
 # HTTP replaces stdio and serves /mcp and the endpoints under /api/.
 # http:

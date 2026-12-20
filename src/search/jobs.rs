@@ -17,6 +17,9 @@ pub struct Jobs {
 
 impl Search {
     pub fn enqueue(&self, source: String, session_id: String) -> Result<(), &'static str> {
+        if self.ready.get() == Some(&false) {
+            return Err("Search indexing failed; check server logs and restart");
+        }
         let mut sessions = self.jobs.sessions.lock().unwrap();
         let job = (source, session_id);
         if sessions.len() >= 1024 && !sessions.contains(&job) {
