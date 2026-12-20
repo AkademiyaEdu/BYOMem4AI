@@ -6,10 +6,10 @@
 
 </div>
 
+<div align="center">
+
 | [简体中文](./README.md) | English |
 | ----------------------- | ------- |
-
-<div align="center">
 
 **It’s my AI. I should own all its memories, no matter which app or model I switch to.**
 
