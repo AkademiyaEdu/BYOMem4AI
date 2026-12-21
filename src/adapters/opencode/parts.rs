@@ -5,6 +5,22 @@ use sqlx::{SqliteConnection, query_as};
 use super::ReadResult;
 use crate::types::conversation::{Content, ToolInput};
 
+#[derive(Clone, Copy)]
+pub enum ToolMode {
+    Omit,
+    Summary,
+    Full,
+}
+
+const PREVIEW_CHARS: usize = 120;
+
+#[derive(Deserialize)]
+struct ToolSummary {
+    name: String,
+    status: String,
+    input: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct StoredTool {
     id: Option<String>,
@@ -35,7 +51,7 @@ pub async fn read_parts(
     db: &mut SqliteConnection,
     id: &str,
     inline: Option<String>,
-    include_tools: bool,
+    tools: ToolMode,
 ) -> ReadResult<Vec<Content>> {
     // OpenCode reads split parts by ordinal, followed by any older inline content.
     let parts = query_as::<_, (String, String)>(
@@ -44,13 +60,22 @@ pub async fn read_parts(
              UNION ALL
              SELECT 1, key, json_extract(value, '$.type'), value FROM json_each($2)
          )
-         SELECT type, CASE type WHEN 'text' THEN json_extract(data, '$.text') ELSE data END
-         FROM parts WHERE type = 'text' OR ($3 AND type = 'tool')
+         SELECT type, CASE
+             WHEN type = 'text' THEN json_extract(data, '$.text')
+             WHEN $3 THEN json_object(
+                 'name', json_extract(data, '$.name'),
+                 'status', json_extract(data, '$.state.status'),
+                 'input', substr(json_extract(data, '$.state.input'), 1, $4)
+             )
+             ELSE data END
+         FROM parts WHERE type = 'text' OR ($5 AND type = 'tool')
          ORDER BY storage, ordinal",
     )
     .bind(id)
     .bind(inline)
-    .bind(include_tools)
+    .bind(matches!(tools, ToolMode::Summary))
+    .bind(PREVIEW_CHARS as i64 + 1)
+    .bind(!matches!(tools, ToolMode::Omit))
     .fetch_all(db)
     .await?;
 
@@ -59,6 +84,21 @@ pub async fn read_parts(
         .map(|(kind, data)| {
             if kind == "text" {
                 return Ok(Content::Text { text: data });
+            }
+            if matches!(tools, ToolMode::Summary) {
+                let tool: ToolSummary = serde_json::from_str(&data)?;
+                let input_preview = tool.input.map(|mut input| {
+                    if let Some((end, _)) = input.char_indices().nth(PREVIEW_CHARS) {
+                        input.truncate(end);
+                        input.push('…');
+                    }
+                    input
+                });
+                return Ok(Content::ToolSummary {
+                    name: tool.name,
+                    status: tool.status,
+                    input_preview,
+                });
             }
 
             let tool: StoredTool = serde_json::from_str(&data)?;

@@ -21,6 +21,12 @@ pub struct ReadConversationArgs {
     /// Only return messages newer than this message ID in the same session.
     #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    /// Include this message and its neighbors. Cannot be combined with before or after.
+    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<String>,
+    /// Include tool names, status and short input previews. Tool-only messages count toward limit.
+    #[serde(default)]
+    pub tool_summaries: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -116,6 +122,14 @@ pub enum Content {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         #[schemars(default)]
         unavailable: bool,
+    },
+    #[serde(rename = "tool_summary")]
+    ToolSummary {
+        name: String,
+        status: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String", default)]
+        input_preview: Option<String>,
     },
     Tool {
         #[serde(skip_serializing_if = "Option::is_none")]

@@ -3,6 +3,7 @@ use sqlx::{AssertSqlSafe, SqliteConnection, query_as, query_scalar};
 use super::{
     OpenCode, ReadResult,
     messages::{MESSAGE_COLUMNS, MessageRow, decode_messages, read_session},
+    parts::ToolMode,
 };
 use crate::types::conversation::{ConversationTurn, Message, Turn};
 
@@ -11,7 +12,7 @@ pub async fn read_turn_messages(
     session_id: &str,
     start_seq: i64,
     end_seq: i64,
-    include_tools: bool,
+    tools: ToolMode,
 ) -> ReadResult<Option<(String, Vec<Message>)>> {
     let sql = format!(
         "SELECT {MESSAGE_COLUMNS} FROM session_message
@@ -29,7 +30,7 @@ pub async fn read_turn_messages(
         return Ok(None);
     };
     let time = time.clone();
-    let messages = decode_messages(db, rows, include_tools).await?;
+    let messages = decode_messages(db, rows, tools).await?;
     Ok(Some((time, messages)))
 }
 
@@ -75,7 +76,7 @@ impl OpenCode {
         let (end_seq, status) = next_idle.unwrap_or_else(|| (i64::MAX, "open".to_owned()));
 
         let (time, mut messages) =
-            read_turn_messages(&mut db, session_id, start_seq, end_seq, true)
+            read_turn_messages(&mut db, session_id, start_seq, end_seq, ToolMode::Full)
                 .await?
                 .ok_or("No user or assistant message in turn")?;
         self.append_attachments(&mut db, session_id, &mut messages)
