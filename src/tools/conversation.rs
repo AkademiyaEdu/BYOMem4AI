@@ -14,11 +14,11 @@ impl McpServer {
     #[tool(
         description = "Read original user and assistant messages from an OpenCode session in \
         chronological order. User attachments are listed by index; use read_attachment to \
-        retrieve one. Tool calls and tool-only messages are omitted. To inspect one \
-        turn's tool calls, use get_turn with the same source and a returned message ID. With no \
-        bounds, return the latest page. Bounds are exclusive message IDs. To page through an \
-        interval, keep before unchanged and set after to newer until it is omitted. Use older \
-        as before to page back."
+        retrieve one. Tools are omitted by default. Set tool_summaries for brief calls \
+        or use get_turn for full details. Pass around with a search hit's message ID to \
+        center the page on it (one extra message after for even limits). Otherwise read \
+        the latest page or use exclusive before/after IDs. Continue with older as before \
+        or newer as after, omitting around. Keep before fixed when paging through an interval."
     )]
     async fn read_conversation(
         &self,
@@ -29,14 +29,12 @@ impl McpServer {
                 "limit must be between 1 and {MAX_MESSAGES}"
             )));
         }
+        if args.around.is_some() && (args.before.is_some() || args.after.is_some()) {
+            return Err(tool_error("around cannot be combined with before or after"));
+        }
         self.source(&args.source)
             .map_err(tool_error)?
-            .read_conversation(
-                &args.session_id,
-                args.limit,
-                args.before.as_deref(),
-                args.after.as_deref(),
-            )
+            .read_conversation(&args)
             .await
             .map(Json)
             .map_err(tool_error)

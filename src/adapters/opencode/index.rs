@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use sqlx::{SqliteConnection, query_as, query_scalar, types::Json};
 
-use super::{OpenCode, ReadResult, turn::read_turn_messages};
+use super::{OpenCode, ReadResult, parts::ToolMode, turn::read_turn_messages};
 use crate::types::{conversation::Content, search::TurnRef};
 
 pub struct IndexedTurn {
@@ -118,7 +118,7 @@ impl OpenCode {
                 continue;
             }
             let Some((time, messages)) =
-                read_turn_messages(&mut db, session_id, start, end, false).await?
+                read_turn_messages(&mut db, session_id, start, end, ToolMode::Omit).await?
             else {
                 continue;
             };

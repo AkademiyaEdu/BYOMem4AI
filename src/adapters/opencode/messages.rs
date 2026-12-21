@@ -1,6 +1,9 @@
 use sqlx::{SqliteConnection, query_as};
 
-use super::{ReadResult, parts::read_parts};
+use super::{
+    ReadResult,
+    parts::{ToolMode, read_parts},
+};
 use crate::types::conversation::{Content, Message, Session};
 
 pub const MESSAGE_COLUMNS: &str =
@@ -37,7 +40,7 @@ pub async fn read_session(
 pub async fn decode_messages(
     db: &mut SqliteConnection,
     rows: Vec<MessageRow>,
-    include_tools: bool,
+    tools: ToolMode,
 ) -> ReadResult<Vec<Message>> {
     let mut messages = Vec::with_capacity(rows.len());
     for (id, role, time, content) in rows {
@@ -47,7 +50,7 @@ pub async fn decode_messages(
                 .map(|text| Content::Text { text })
                 .collect()
         } else {
-            let parts = read_parts(db, &id, content, include_tools).await?;
+            let parts = read_parts(db, &id, content, tools).await?;
             if parts.is_empty() {
                 continue;
             }
