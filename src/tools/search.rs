@@ -13,8 +13,10 @@ impl McpServer {
         description = "Search indexed turns and memory nodes by query and/or creation time. \
         Use since (inclusive) and until (exclusive) with Z or a UTC offset. With query, rank \
         by similarity within the time range. Without query, return the first chunk of each \
-        turn or node, oldest first. Set at least one count: conversations, memories or dreams. \
+        turn or node, oldest first. Set at least one count: conversations or memories. \
         Omit a category to skip it. Zero means all, only with both bounds and no query. \
+        Match any value per field and all fields within each category. Use include or exclude \
+        per field, never both. Either replaces that field's default; exclude with [] clears it. \
         Use get_turn or read_memory for context."
     )]
     async fn search(
@@ -32,9 +34,9 @@ impl McpServer {
         {
             return Err(tool_error("since must be earlier than until"));
         }
-        let counts = [args.conversations, args.memories, args.dreams];
+        let counts = [args.conversations, args.memories];
         if counts.iter().all(Option::is_none) {
-            return Err(tool_error("Request conversations, memories or dreams"));
+            return Err(tool_error("Request conversations or memories"));
         }
         if counts.contains(&Some(0))
             && (args.query.is_some() || args.since.is_none() || args.until.is_none())
@@ -42,12 +44,6 @@ impl McpServer {
             return Err(tool_error(
                 "A zero count requires both since and until and no query",
             ));
-        }
-        if let Some(source) = &args.source {
-            if args.conversations.is_none() {
-                return Err(tool_error("source requires conversations"));
-            }
-            self.source(source).map_err(tool_error)?;
         }
         self.search
             .as_ref()

@@ -6,7 +6,11 @@ use sqlx::{Connection, PgConnection, types::Json};
 use tokio::task::JoinSet;
 
 use super::{Search, SearchResult, chunk};
-use crate::{adapters::opencode::OpenCode, memory::Memory, types::search::NodeRef};
+use crate::{
+    adapters::opencode::OpenCode,
+    memory::Memory,
+    types::search::{NodeRef, SessionMetadata},
+};
 
 impl Search {
     async fn prepare(&self, startup: bool) -> SearchResult<PgConnection> {
@@ -76,10 +80,9 @@ impl Search {
         let mut db = self.prepare(false).await?;
         self.stage_memories(&mut db, memory, Some(ids)).await?;
         self.embed_missing(&mut db).await?;
-        // Replace both categories: moving a subtree can cross the dreams boundary.
         let mut tx = db.begin().await?;
         sqlx::query(
-            "DELETE FROM search_chunk WHERE kind IN ('memory', 'dreams')
+            "DELETE FROM search_chunk WHERE kind = 'memory'
              AND source = '' AND document = ANY($1)",
         )
         .bind(ids.iter().map(i64::to_string).collect::<Vec<_>>())
@@ -105,7 +108,7 @@ impl Search {
         .bind(session_id)
         .fetch_all(&mut db)
         .await?;
-        let (removed, title) = self
+        let (removed, metadata) = self
             .stage_session(&mut db, source, session_id, indexed.into_iter().collect())
             .await?;
         self.embed_missing(&mut db).await?;
@@ -120,13 +123,13 @@ impl Search {
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "UPDATE search_chunk SET location = jsonb_set(location, '{title}', $3)
+            "UPDATE search_chunk SET location = location || $3::jsonb
              WHERE kind = 'conversation' AND source = $1 AND location->>'session_id' = $2
-             AND location->'title' IS DISTINCT FROM $3",
+               AND NOT (location @> $3::jsonb)",
         )
         .bind(name)
         .bind(session_id)
-        .bind(Json(title))
+        .bind(Json(metadata))
         .execute(&mut *tx)
         .await?;
         Self::publish(&mut tx).await?;
@@ -142,11 +145,6 @@ impl Search {
     ) -> SearchResult<()> {
         let mut rows = Vec::new();
         for node in memory.live_nodes(ids).await? {
-            let kind = if node.path.split('/').next() == Some("dreams") {
-                "dreams"
-            } else {
-                "memory"
-            };
             let mut header = node.path.clone();
             if let Some(summary) = &node.summary {
                 header.push_str("\n\n");
@@ -160,7 +158,7 @@ impl Search {
             let body = node.content.as_deref().unwrap_or_default();
             for (ordinal, part) in chunk::split(&header, body).into_iter().enumerate() {
                 rows.push(json!({
-                    "kind": kind, "source": "", "document": node.id.to_string(),
+                    "kind": "memory", "source": "", "document": node.id.to_string(),
                     "ordinal": ordinal, "location": location, "preview": part.preview,
                     "hash": self.provider.hash(&part.input), "input": part.input
                 }));
@@ -178,7 +176,7 @@ impl Search {
         source: &OpenCode,
         id: &str,
         indexed: HashSet<String>,
-    ) -> SearchResult<(Vec<String>, Option<String>)> {
+    ) -> SearchResult<(Vec<String>, SessionMetadata)> {
         let session = source
             .session_index(id, indexed)
             .await
@@ -207,7 +205,7 @@ impl Search {
             }
         }
         stage(db, &mut rows).await?;
-        Ok((session.removed.into_iter().collect(), session.title))
+        Ok((session.removed.into_iter().collect(), session.metadata))
     }
 
     async fn publish(db: &mut PgConnection) -> SearchResult<u64> {

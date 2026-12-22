@@ -3,7 +3,10 @@ use std::collections::HashSet;
 use sqlx::{SqliteConnection, query_as, query_scalar, types::Json};
 
 use super::{OpenCode, ReadResult, parts::ToolMode, turn::read_turn_messages};
-use crate::types::{conversation::Content, search::TurnRef};
+use crate::types::{
+    conversation::Content,
+    search::{SessionMetadata, TurnRef},
+};
 
 pub struct IndexedTurn {
     pub idle_id: String,
@@ -12,7 +15,7 @@ pub struct IndexedTurn {
 }
 
 pub struct SessionIndex {
-    pub title: Option<String>,
+    pub metadata: SessionMetadata,
     pub forked_at: Option<i64>,
     pub removed: HashSet<String>,
     pub turns: Vec<IndexedTurn>,
@@ -22,6 +25,8 @@ pub struct SessionIndex {
 #[sqlx(default)]
 struct SessionRow {
     title: Option<String>,
+    project_id: Option<String>,
+    directory: Option<String>,
     parent_id: Option<String>,
     agent: Option<String>,
     fork_session_id: Option<String>,
@@ -86,13 +91,17 @@ impl OpenCode {
         let Some(session) = self.indexable_session(&mut db, session_id).await? else {
             // An absent session is a deletion. Database errors must never take this path.
             return Ok(SessionIndex {
-                title: None,
+                metadata: SessionMetadata::default(),
                 forked_at: None,
                 removed: indexed,
                 turns: Vec::new(),
             });
         };
-        let title = session.title.map(|s| s.replace('\0', "�"));
+        let metadata = SessionMetadata {
+            title: session.title.map(|s| s.replace('\0', "�")),
+            project_id: session.project_id,
+            directory: session.directory.filter(|s| !s.is_empty()),
+        };
         let forked_at = session.fork_session_id.map(|_| session.time_created);
         // A staged revert hides the suffix before OpenCode physically deletes it.
         let boundaries = query_as::<_, (String, i64)>(
@@ -148,7 +157,7 @@ impl OpenCode {
                         source: self.source.clone(),
                         session_id: session_id.to_owned(),
                         message_id,
-                        title: title.clone(),
+                        session: metadata.clone(),
                         time,
                     },
                     text: lines.join("\n\n"),
@@ -157,7 +166,7 @@ impl OpenCode {
         }
         db.commit().await?;
         Ok(SessionIndex {
-            title,
+            metadata,
             forked_at,
             removed: indexed,
             turns,
