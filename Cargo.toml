@@ -10,6 +10,7 @@ keywords = ["ai", "memory", "mcp", "opencode", "pgvector"]
 exclude = ["/notes", "/.envrc", "/flake.nix", "/flake.lock"]
 
 [dependencies]
+aphrody-patch = "1.4.7"
 axum = { version = "0.8", default-features = false, features = [
   "http1",
   "tokio",
@@ -21,6 +22,7 @@ hex = "0.4"
 httpdate = "1"
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 pgvector = { version = "0.4.2", features = ["sqlx"] }
+rehuman = { version = "0.2", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = [
   "json",
   "rustls-tls",
@@ -35,6 +37,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
 sha2 = "0.11"
+similar = { version = "3.2", default-features = false, features = ["text"] }
 sqlx = { version = "0.9.1", default-features = false, features = [
   "runtime-tokio",
   "sqlite-bundled",

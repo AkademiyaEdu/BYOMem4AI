@@ -89,6 +89,29 @@ impl McpServer {
     }
 
     #[tool(
+        description = "Apply a V4A patch atomically to Markdown memory bodies. Use memory paths, \
+        not filesystem paths. Start with *** Begin Patch and end with *** End Patch. \
+        Use *** Add File: path with +lines, *** Delete File: path, or *** Update File: path \
+        with optional *** Move to: destination followed by changes. Parents must exist; \
+        destinations must be unused. Only leaf nodes can move or be deleted. Summaries are \
+        unchanged. Separate changes with @@ or @@ anchor; prefix context lines with a space, \
+        removals with - and additions with +. A change containing only +lines appends. \
+        Use *** End of File to match the tail. Match exactly, then retry with normalized \
+        quotes, dashes and spaces. Returns the affected paths and unified diff."
+    )]
+    async fn patch(
+        &self,
+        Parameters(args): Parameters<PatchMemoryArgs>,
+    ) -> Result<CallToolResult, CallToolResult> {
+        self.memory()
+            .map_err(tool_error)?
+            .patch(&args.patch_text)
+            .await
+            .map(tool_success)
+            .map_err(tool_error)
+    }
+
+    #[tool(
         description = "Move or rename a memory together with its descendants. The new parent \
         must exist, outside the subtree. Never overwrites an existing node."
     )]
