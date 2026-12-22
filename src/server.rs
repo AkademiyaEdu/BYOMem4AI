@@ -68,7 +68,7 @@ impl McpServer {
         Ok(Self {
             sources,
             mcp: Arc::new(mcp),
-            tool_router: Arc::new(Self::tool_router(memory.is_some(), search.is_some())),
+            tool_router: Arc::new(Self::tool_router(memory.is_some(), search.as_deref())),
             memory,
             search,
         })

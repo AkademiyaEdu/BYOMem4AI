@@ -10,6 +10,8 @@ use std::{
 
 use serde::Deserialize;
 
+use crate::types::search::SearchFilters;
+
 const USAGE: &str = "Usage: byomem4ai [--config <path>]\n       byomem4ai generate-token";
 
 #[derive(Default, Deserialize)]
@@ -43,6 +45,8 @@ pub struct SearchConfig {
     pub base_url: String,
     pub model: String,
     pub api_key: Option<String>,
+    #[serde(default)]
+    pub default_exclude: SearchFilters,
     pub batch_size: Option<NonZeroU16>,
     pub concurrency: Option<NonZeroU16>,
     // Explicit null disables pacing for local providers.
