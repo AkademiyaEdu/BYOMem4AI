@@ -1,4 +1,5 @@
 mod index;
+mod patch;
 mod read;
 mod write;
 

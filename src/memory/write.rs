@@ -46,10 +46,53 @@ fn write_error(error: sqlx::Error, path: &str) -> Box<dyn std::error::Error + Se
     error.into()
 }
 
+pub async fn insert_node(
+    db: &mut PgConnection,
+    path: &str,
+    summary: Option<&str>,
+    content: Option<&str>,
+) -> MemoryResult<i64> {
+    let (parent, name) = destination(db, path).await?;
+    sqlx::query_scalar(
+        "INSERT INTO memory (parent_id, name, summary, content) VALUES ($1, $2, $3, $4)
+         RETURNING id",
+    )
+    .bind(parent)
+    .bind(name)
+    .bind(summary)
+    .bind(content)
+    .fetch_one(db)
+    .await
+    .map_err(|e| write_error(e, path))
+}
+
+pub fn validate_move(path: &str, target: &str) -> MemoryResult<()> {
+    if target == path
+        || target
+            .strip_prefix(path)
+            .is_some_and(|rest| rest.starts_with('/'))
+    {
+        return Err("Cannot move a memory onto itself or into its own subtree".into());
+    }
+    Ok(())
+}
+
+pub async fn relocate(db: &mut PgConnection, id: i64, target: &str) -> MemoryResult<()> {
+    let (parent, name) = destination(db, target).await?;
+    sqlx::query("UPDATE memory SET parent_id = $2, name = $3, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .bind(parent)
+        .bind(name)
+        .execute(db)
+        .await
+        .map_err(|e| write_error(e, target))?;
+    Ok(())
+}
+
 impl Memory {
     // Keep path resolution and changes to the tree atomic, including across
     // multiple server processes pointing at the same database.
-    async fn begin_write(&self) -> MemoryResult<Transaction<'static, Postgres>> {
+    pub async fn begin_write(&self) -> MemoryResult<Transaction<'static, Postgres>> {
         let mut db = self
             .pool
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
@@ -69,18 +112,7 @@ impl Memory {
     ) -> MemoryResult<()> {
         let path = node_path(path)?;
         let mut db = self.begin_write().await?;
-        let (parent, name) = destination(&mut db, path).await?;
-        let id = sqlx::query_scalar(
-            "INSERT INTO memory (parent_id, name, summary, content) VALUES ($1, $2, $3, $4)
-             RETURNING id",
-        )
-        .bind(parent)
-        .bind(name)
-        .bind(summary)
-        .bind(content)
-        .fetch_one(&mut *db)
-        .await
-        .map_err(|e| write_error(e, path))?;
+        let id = insert_node(&mut db, path, summary.as_deref(), content.as_deref()).await?;
         db.commit().await?;
         self.mark_dirty([id]);
         Ok(())
@@ -154,25 +186,10 @@ impl Memory {
     pub async fn move_node(&self, path: &str, target: &str) -> MemoryResult<()> {
         let path = node_path(path)?;
         let target = node_path(target)?;
-        if target == path
-            || target
-                .strip_prefix(path)
-                .is_some_and(|rest| rest.starts_with('/'))
-        {
-            return Err("Cannot move a memory onto itself or into its own subtree".into());
-        }
+        validate_move(path, target)?;
         let mut db = self.begin_write().await?;
         let id = resolve(&mut db, path).await?;
-        let (parent, name) = destination(&mut db, target).await?;
-        sqlx::query(
-            "UPDATE memory SET parent_id = $2, name = $3, updated_at = now() WHERE id = $1",
-        )
-        .bind(id)
-        .bind(parent)
-        .bind(name)
-        .execute(&mut *db)
-        .await
-        .map_err(|e| write_error(e, target))?;
+        relocate(&mut db, id, target).await?;
         // Every descendant's indexed path changes, even if its body did not.
         let ids = if self.dirty.is_some() {
             sqlx::query_scalar(

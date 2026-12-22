@@ -52,6 +52,13 @@ pub struct ReadMemoryArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchMemoryArgs {
+    /// A complete V4A patch, including the Begin Patch and End Patch markers.
+    pub patch_text: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateMemoryArgs {
     /// Full new path, e.g. project/BYOMem4AI. Names of the form [name] or __name__ are reserved.
