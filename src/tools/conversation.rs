@@ -1,4 +1,4 @@
-use base64::prelude::{BASE64_STANDARD, Engine as _};
+use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD, Engine as _};
 use rmcp::{
     handler::server::wrapper::{Json, Parameters},
     model::{CallToolResult, ContentBlock, ResourceContents},
@@ -7,10 +7,74 @@ use rmcp::{
 use sha2::{Digest, Sha256};
 
 use super::tool_error;
-use crate::{server::McpServer, types::conversation::*};
+use crate::{search::filter::Filters, server::McpServer, types::conversation::*};
 
 #[tool_router(router = conversation_router, vis = "pub")]
 impl McpServer {
+    #[tool(
+        description = "List top-level conversations by last update, newest first, including \
+        metadata changes. Pass the returned cursor with the same filters for the next page. \
+        Each field can appear in include or exclude, not both. Use source and session_id \
+        with read_conversation to read a session."
+    )]
+    async fn list_conversations(
+        &self,
+        Parameters(mut args): Parameters<ListConversationsArgs>,
+    ) -> Result<Json<Conversations>, CallToolResult> {
+        if !(1..=MAX_CONVERSATIONS).contains(&args.limit) {
+            return Err(tool_error(format!(
+                "limit must be between 1 and {MAX_CONVERSATIONS}"
+            )));
+        }
+        let cursor = args
+            .cursor
+            .map(|text| {
+                BASE64_URL_SAFE_NO_PAD
+                    .decode(text)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<ConversationCursor>(&bytes).ok())
+                    .ok_or("Invalid conversation cursor")
+            })
+            .transpose()
+            .map_err(tool_error)?;
+        args.include.normalize(&self.sources).map_err(tool_error)?;
+        args.exclude.normalize(&self.sources).map_err(tool_error)?;
+        let filters = Filters::conversations(
+            &args.include,
+            &args.exclude,
+            self.search
+                .as_ref()
+                .map(|s| &s.default_exclude.conversations),
+            true,
+        )
+        .map_err(tool_error)?;
+        let mut conversations = Vec::new();
+        for (name, source) in self.sources.iter() {
+            if filters.allows_source(name) {
+                conversations.extend(
+                    source
+                        .list_conversations(&filters, cursor.as_ref(), args.limit + 1)
+                        .await
+                        .map_err(|err| tool_error(format!("{name}: {err}")))?,
+                );
+            }
+        }
+        // The cursor and every source query use the same total ordering, even for ties.
+        conversations.sort_unstable_by(|a, b| b.key().cmp(&a.key()));
+        let limit = usize::from(args.limit);
+        let cursor = if conversations.len() > limit {
+            conversations.truncate(limit);
+            let key = conversations[limit - 1].key();
+            Some(BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&key).map_err(tool_error)?))
+        } else {
+            None
+        };
+        Ok(Json(Conversations {
+            conversations,
+            cursor,
+        }))
+    }
+
     #[tool(
         description = "Read original user and assistant messages from an OpenCode session in \
         chronological order. User attachments are listed by index; use read_attachment to \

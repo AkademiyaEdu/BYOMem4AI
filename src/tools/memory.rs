@@ -15,9 +15,9 @@ impl McpServer {
         [name] has children; omit brackets from paths. A string is \
         a summary and null means no summary. Objects contain children and/or metadata: \
         __summary__ is the node summary, __no_content__ means it has no body. Even branches \
-        can have bodies. Use read_memory for Markdown."
+        can have bodies. Use read for Markdown."
     )]
-    async fn list_memory(
+    async fn list(
         &self,
         Parameters(args): Parameters<ListMemoryArgs>,
     ) -> Result<Json<Catalogs>, CallToolResult> {
@@ -30,10 +30,10 @@ impl McpServer {
     }
 
     #[tool(
-        description = "After browsing with list_memory, read Markdown bodies in the requested \
+        description = "After browsing with list, read Markdown bodies in the requested \
         order. Does not expand descendants. A node without a body returns null."
     )]
-    async fn read_memory(
+    async fn read(
         &self,
         Parameters(args): Parameters<ReadMemoryArgs>,
     ) -> Result<Json<Memories>, CallToolResult> {
@@ -46,46 +46,40 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Create one long-term memory node. Check list_memory first. The parent \
-        must already exist and the new path must be unused. Any node can have children."
+        description = "Create or update one memory. The parent must exist. A path alone creates \
+        an empty node. Omitted fields are preserved; null clears a field. Provide content to \
+        replace the body after reading it, or append to add a paragraph without reading first. \
+        May also set just the summary. Returns a unified diff."
     )]
-    async fn create_memory(
+    async fn write(
         &self,
-        Parameters(args): Parameters<CreateMemoryArgs>,
+        Parameters(args): Parameters<WriteMemoryArgs>,
     ) -> Result<CallToolResult, CallToolResult> {
         self.memory()
             .map_err(tool_error)?
-            .create(&args.path, args.summary, args.content)
+            .write(args)
             .await
-            .map_err(tool_error)?;
-        Ok(tool_success(format!("Created {}", args.path)))
+            .map(tool_success)
+            .map_err(tool_error)
     }
 
     #[tool(
-        description = "Update one existing memory atomically. Choose at most one body operation: \
-        edits for ordered literal replacements, append to add Markdown without reading first, \
-        or content to replace the whole body after reading it. Each edit requires a unique \
+        description = "Edit an existing memory body atomically with ordered literal \
+        replacements. Each old_string must have a unique \
         match by default. Dangerous: use replace_all only after reading the full body and \
         verifying every match should change. If a match fails, reread before retrying. \
-        Summary can be updated separately or with any operation. Pass null to clear summary \
-        or content. Children are preserved."
+        Optionally set or clear the summary in the same operation. Returns a unified diff."
     )]
-    async fn update_memory(
+    async fn edit(
         &self,
-        Parameters(args): Parameters<UpdateMemoryArgs>,
+        Parameters(args): Parameters<EditMemoryArgs>,
     ) -> Result<CallToolResult, CallToolResult> {
         self.memory()
             .map_err(tool_error)?
-            .update(
-                &args.path,
-                args.summary,
-                args.content,
-                args.append,
-                args.edits,
-            )
+            .edit(args)
             .await
-            .map_err(tool_error)?;
-        Ok(tool_success(format!("Updated {}", args.path)))
+            .map(tool_success)
+            .map_err(tool_error)
     }
 
     #[tool(
@@ -112,6 +106,7 @@ impl McpServer {
     }
 
     #[tool(
+        name = "move",
         description = "Move or rename a memory together with its descendants. The new parent \
         must exist, outside the subtree. Never overwrites an existing node."
     )]
@@ -133,7 +128,7 @@ impl McpServer {
     #[tool(
         description = "Soft-delete a memory. Fails if it has children unless recursive is true."
     )]
-    async fn delete_memory(
+    async fn delete(
         &self,
         Parameters(args): Parameters<DeleteMemoryArgs>,
     ) -> Result<CallToolResult, CallToolResult> {

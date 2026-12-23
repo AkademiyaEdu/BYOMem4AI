@@ -39,22 +39,8 @@ pub struct SearchArgs {
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchFilters {
-    /// Conversation source IDs.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Vec<String>", default)]
-    pub source: Option<Vec<String>>,
-    /// Conversation project IDs.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Vec<String>", default)]
-    pub project_id: Option<Vec<String>>,
-    /// Session working directories, including subdirectories.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Vec<String>", default)]
-    pub directory: Option<Vec<String>>,
-    /// Conversation session IDs.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Vec<String>", default)]
-    pub session_id: Option<Vec<String>>,
+    #[serde(flatten)]
+    pub conversations: super::conversation::ConversationFilters,
     /// Memory paths, including descendants, e.g. ["project/example"].
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<String>", default)]

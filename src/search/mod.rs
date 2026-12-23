@@ -1,5 +1,5 @@
 pub mod chunk;
-mod filter;
+pub mod filter;
 mod index;
 mod jobs;
 mod provider;

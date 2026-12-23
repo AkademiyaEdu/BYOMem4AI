@@ -3,7 +3,6 @@ mod text;
 use std::{fmt::Write, path::Path};
 
 use aphrody_patch::Hunk;
-use similar::TextDiff;
 use sqlx::PgConnection;
 
 use super::{Memory, MemoryResult, MissingMemory, node_path, write};
@@ -41,15 +40,12 @@ impl Memory {
                 (Some(path), Some(_)) => writeln!(result, "M {path}")?,
                 (None, None) => unreachable!(),
             }
-            let diff = TextDiff::from_lines(&change.before, &change.after);
-            write!(
-                diffs,
-                "{}",
-                diff.unified_diff().context_radius(1).header(
-                    change.from.unwrap_or("/dev/null"),
-                    change.to.unwrap_or("/dev/null")
-                )
-            )?;
+            diffs.push_str(&write::diff(
+                change.from,
+                change.to,
+                &change.before,
+                &change.after,
+            ));
         }
         if !diffs.is_empty() {
             result.push('\n');
@@ -78,9 +74,7 @@ async fn existing(
     .await?
     .ok_or_else(|| MissingMemory(path.to_owned()))?;
     if require_leaf && children {
-        return Err(
-            format!("{path} has children; use move_memory or delete_memory for a subtree").into(),
-        );
+        return Err(format!("{path} has children; use move or delete for a subtree").into());
     }
     Ok((id, body.unwrap_or_default()))
 }

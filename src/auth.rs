@@ -1,4 +1,4 @@
-use std::{error::Error, net::SocketAddr, sync::Arc};
+use std::{collections::BTreeMap, error::Error, net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
@@ -12,15 +12,12 @@ use hex::FromHex;
 use sha2::{Digest, Sha256};
 use subtle::{ConditionallySelectable, ConstantTimeEq};
 
-use crate::config::AuthConfig;
+use crate::config::{AuthConfig, McpConfig, TokenConfig};
 
 type TokenHash = [u8; 32];
 
-#[derive(Clone)]
-pub struct TokenName(pub Arc<str>);
-
 struct Token {
-    name: TokenName,
+    mcp: Arc<McpConfig>,
     hash: TokenHash,
 }
 
@@ -37,37 +34,46 @@ pub fn protect(
     app: Router,
     auth: AuthConfig,
     listen: &[SocketAddr],
+    configured: BTreeMap<String, TokenConfig>,
+    defaults: &McpConfig,
 ) -> Result<Router, Box<dyn Error>> {
     if auth.disabled {
         if !listen.iter().all(|addr| addr.ip().is_loopback()) {
             return Err("http.auth.disabled requires all listen addresses to be loopback".into());
         }
-        if !auth.tokens.is_empty() {
-            return Err("Cannot set both http.auth.disabled: true and http.auth.tokens".into());
+        if !configured.is_empty() {
+            return Err("Cannot set both http.auth.disabled: true and tokens".into());
         }
         return Ok(app);
     }
-    if auth.tokens.is_empty() {
-        return Err(
-            "Set http.auth.tokens using `byomem4ai generate-token` or set \
+    if configured.is_empty() {
+        return Err("Set tokens using `byomem4ai generate-token` or set \
                     http.auth.disabled: true for local debugging"
-                .into(),
-        );
+            .into());
     }
 
     let mut tokens = Vec::new();
-    for (name, value) in auth.tokens {
+    for (name, value) in configured {
         if name.trim().is_empty() {
             return Err("HTTP token names cannot be empty".into());
         }
         let hash = value
+            .hash
             .strip_prefix("sha256:")
             .and_then(|s| TokenHash::from_hex(s).ok())
-            .ok_or_else(|| {
-                format!("Expected sha256:<64 hex digits> for http.auth.tokens.{name}")
-            })?;
+            .ok_or_else(|| format!("Expected sha256:<64 hex digits> for tokens.{name}.hash"))?;
+        if tokens.iter().any(|token: &Token| token.hash == hash) {
+            return Err(format!("Duplicate token hash at tokens.{name}.hash").into());
+        }
         tokens.push(Token {
-            name: TokenName(name.into()),
+            mcp: Arc::new(McpConfig {
+                instructions: value
+                    .instructions
+                    .unwrap_or_else(|| defaults.instructions.clone()),
+                exclude_tools: value
+                    .exclude_tools
+                    .unwrap_or_else(|| defaults.exclude_tools.clone()),
+            }),
             hash,
         });
     }
@@ -113,6 +119,6 @@ async fn authorize(
             .into_response();
     };
     request.headers_mut().remove(header::AUTHORIZATION);
-    request.extensions_mut().insert(token.name.clone());
+    request.extensions_mut().insert(token.mcp.clone());
     next.run(request).await
 }

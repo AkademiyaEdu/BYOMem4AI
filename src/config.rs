@@ -24,19 +24,23 @@ pub struct Config {
     pub http: Option<HttpConfig>,
     #[serde(default)]
     pub mcp: McpConfig,
+    #[serde(default)]
+    pub tokens: BTreeMap<String, TokenConfig>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct McpConfig {
-    pub instructions: InstructionsConfig,
+    pub instructions: Vec<String>,
+    pub exclude_tools: HashSet<String>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct InstructionsConfig {
-    pub default: Vec<String>,
-    pub by_token: BTreeMap<String, Vec<String>>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenConfig {
+    pub hash: String,
+    pub instructions: Option<Vec<String>>,
+    pub exclude_tools: Option<HashSet<String>>,
 }
 
 #[derive(Deserialize)]
@@ -89,7 +93,6 @@ pub struct HttpConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct AuthConfig {
     pub disabled: bool,
-    pub tokens: BTreeMap<String, String>,
 }
 
 impl Default for HttpConfig {

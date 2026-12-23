@@ -10,8 +10,8 @@ sources:
     db_path: /home/alice/.local/share/opencode/db/opencode.db
     # Attachments default to the blobs/ directory next to the database.
     # blobs_dir: /home/alice/.local/share/opencode/db/blobs
-    # Skip indexing sessions involving these agents. They remain readable by ID.
-    # Subagent sessions are always excluded from the index.
+    # Hide sessions involving these agents from search and list_conversations.
+    # Subagent sessions are always omitted. Both remain readable by ID.
     # exclude_agents: [private]
 
 # Long-term memory requires PostgreSQL 15+. Create the database first.
@@ -29,29 +29,31 @@ sources:
 #   batch_size: 32           # Texts per embedding request.
 #   concurrency: 12          # Maximum concurrent indexing requests.
 #   max_rps: 10              # Requests per second. Set to null to disable the limit.
+#   default_exclude:        # Conversation filters also apply to list_conversations.
+#     path: [dreams]
+#     directory: [/home/alice/private]
 
 # HTTP replaces stdio and serves /mcp and the endpoints under /api/.
 # http:
 #   listen: ["127.0.0.1:8765"]
 #   allowed_hosts: []  # Add the Host forwarded by your proxy, e.g. ["memory.example.com"].
-#   auth:
-#     tokens:
-#       # Run `byomem4ai generate-token` and paste the full sha256: value below.
-#       opencode: "sha256:REPLACE_WITH_64_HEX_DIGITS"
+#   # For local debugging only: omit tokens and listen on loopback addresses.
+#   # auth:
+#   #   disabled: true
 
-# For local debugging, replace the entire auth section above with these two lines.
-# All listen addresses must be loopback addresses.
-#   auth:
-#     disabled: true
-
-# MCP Server Instructions require memory. Node bodies are read in the order listed.
-# Keys under by_token match names in http.auth.tokens. Each list replaces default.
-# Use [] to send no instructions for that token.
+# MCP defaults for stdio and HTTP. Instructions require memory; order matters.
+# exclude_tools hides MCP tools and blocks direct calls to them.
+# Other tools (e.g. patch) and the HTTP API keep their existing capabilities.
 # mcp:
-#   instructions:
-#     default:
-#       - system/memory-usage
-#     by_token:
-#       opencode:
-#         - system/memory-usage
-#         - system/memory-maintenance
+#   instructions: [system/memory-usage]
+#   exclude_tools: []
+
+# HTTP requires a bearer token unless authentication is disabled.
+# Run `byomem4ai generate-token` and paste the full sha256: value below.
+# Each token inherits omitted MCP settings. A supplied list replaces the
+# corresponding default; use [] to clear it.
+# tokens:
+#   opencode:
+#     hash: "sha256:REPLACE_WITH_64_HEX_DIGITS"
+#     instructions: [system/memory-usage, system/memory-maintenance]
+#     exclude_tools: []  # For example, [edit] for a client that prefers patch.

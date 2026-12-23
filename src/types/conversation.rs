@@ -5,6 +5,77 @@ use serde_json::{Map, Value};
 use super::nullable_string;
 
 pub const MAX_MESSAGES: u16 = 50;
+pub const MAX_CONVERSATIONS: u16 = 50;
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListConversationsArgs {
+    /// Maximum number of sessions across all sources.
+    #[schemars(range(min = 1, max = MAX_CONVERSATIONS))]
+    pub limit: u16,
+    /// Cursor returned by the previous page with the same filters.
+    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// Keep matches. Each supplied array must be nonempty.
+    #[serde(default)]
+    pub include: ConversationFilters,
+    /// Drop matches. An empty array clears the default exclusion for that field.
+    #[serde(default)]
+    pub exclude: ConversationFilters,
+}
+
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConversationFilters {
+    /// Conversation source IDs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>", default)]
+    pub source: Option<Vec<String>>,
+    /// Conversation project IDs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>", default)]
+    pub project_id: Option<Vec<String>>,
+    /// Session working directories, including subdirectories.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>", default)]
+    pub directory: Option<Vec<String>>,
+    /// Conversation session IDs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>", default)]
+    pub session_id: Option<Vec<String>>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Conversations {
+    pub conversations: Vec<Conversation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String", default)]
+    pub cursor: Option<String>,
+}
+
+#[derive(sqlx::FromRow, Serialize, JsonSchema)]
+pub struct Conversation {
+    pub source: String,
+    pub session_id: String,
+    #[schemars(schema_with = "nullable_string")]
+    pub title: Option<String>,
+    #[schemars(schema_with = "nullable_string")]
+    pub project_id: Option<String>,
+    #[schemars(schema_with = "nullable_string")]
+    pub directory: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(skip)]
+    pub time_updated: i64,
+}
+
+pub type ConversationCursor = (i64, String, String);
+
+impl Conversation {
+    pub fn key(&self) -> (i64, &str, &str) {
+        (self.time_updated, &self.source, &self.session_id)
+    }
+}
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadConversationArgs {

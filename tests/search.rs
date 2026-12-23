@@ -98,12 +98,13 @@ async fn startup_snapshot(pool: PgPool) -> TestResult {
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let config = format!(
-        "search:\n  base_url: http://{}/v1/\n  model: test\n  api_key: test-key\nsources:\n  one: {{type: opencode, db_path: {1}}}\n  two: {{type: opencode, db_path: {1}}}",
+        "search:\n  base_url: http://{}/v1/\n  model: test\n  api_key: test-key\n  default_exclude: {{path: [dreams]}}\nsources:\n  one: {{type: opencode, db_path: {1}}}\n  two: {{type: opencode, db_path: {1}}}",
         listener.local_addr()?,
         file.path().display()
     );
     let api = tokio::spawn(async move { axum::serve(listener, api).await });
-    let args = json!({"query":"needle","conversations":3,"memories":3,"source":"one"});
+    let args =
+        json!({"query":"needle","conversations":3,"memories":3,"include":{"source":["one"]}});
     let client = Client::configured(&pool, &config).await?;
     assert!(
         client
@@ -132,15 +133,13 @@ async fn startup_snapshot(pool: PgPool) -> TestResult {
     let client = Client::configured(&pool, &config).await?;
     let hits = search(
         &client,
-        json!({"query":"needle","dreams":1,"conversations":5}),
+        json!({"query":"needle","memories":1,"include":{"path":["dreams"]},"conversations":5}),
     )
     .await?;
-    assert_eq!(hits["dreams"][0]["path"], "dreams/night");
+    assert_eq!(hits["memories"][0]["path"], "dreams/night");
     assert_eq!(hits["conversations"].as_array().unwrap().len(), 4);
     assert_eq!(requests.lock().unwrap().len(), 1);
-    client
-        .call("delete_memory", json!({"path":"project"}))
-        .await?;
+    client.call("delete", json!({"path":"project"})).await?;
     client.0.cancel().await?;
     sqlx::query(r#"UPDATE session_v2 SET revert = '{"messageID":"b"}'"#)
         .execute(&mut db)
