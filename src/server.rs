@@ -3,10 +3,11 @@ use std::{collections::BTreeMap, error::Error, sync::Arc};
 use axum::http::request::Parts;
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler, ServiceExt,
-    handler::server::router::tool::ToolRouter,
+    handler::server::{router::tool::ToolRouter, tool::ToolCallContext},
     model::{
-        DiscoverResult, Implementation, InitializeRequestParams, InitializeResult,
-        ServerCapabilities, ServerConfig,
+        CacheScope, CallToolRequestParams, CallToolResponse, DiscoverResult, Implementation,
+        InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams,
+        ProtocolVersion, ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
     tool_handler,
@@ -22,14 +23,14 @@ use tokio::{net::TcpListener, task::JoinSet};
 use crate::{
     adapters::opencode::OpenCode,
     api, auth,
-    config::{HttpConfig, McpConfig, SearchConfig, SourceConfig},
+    config::{HttpConfig, McpConfig, SearchConfig, SourceConfig, TokenConfig},
     memory::Memory,
     search::Search,
 };
 
 #[derive(Clone)]
 pub struct McpServer {
-    sources: Arc<BTreeMap<String, OpenCode>>,
+    pub sources: Arc<BTreeMap<String, OpenCode>>,
     memory: Option<Memory>,
     pub search: Option<Arc<Search>>,
     mcp: Arc<McpConfig>,
@@ -66,22 +67,28 @@ impl McpServer {
             None => None,
         };
         Ok(Self {
+            tool_router: Arc::new(Self::tool_router(
+                memory.is_some(),
+                search.as_deref(),
+                sources.keys().collect(),
+            )),
             sources,
             mcp: Arc::new(mcp),
-            tool_router: Arc::new(Self::tool_router(memory.is_some(), search.as_deref())),
             memory,
             search,
         })
     }
 
-    async fn instructions(&self, context: &RequestContext<RoleServer>) -> Option<String> {
-        let config = &self.mcp.instructions;
-        let paths = context
+    fn profile<'a>(&'a self, context: &'a RequestContext<RoleServer>) -> &'a McpConfig {
+        context
             .extensions
             .get::<Parts>()
-            .and_then(|parts| parts.extensions.get::<auth::TokenName>())
-            .and_then(|name| config.by_token.get(name.0.as_ref()))
-            .unwrap_or(&config.default);
+            .and_then(|parts| parts.extensions.get::<Arc<McpConfig>>())
+            .unwrap_or(&self.mcp)
+    }
+
+    async fn instructions(&self, context: &RequestContext<RoleServer>) -> Option<String> {
+        let paths = &self.profile(context).instructions;
         if paths.is_empty() {
             return None;
         }
@@ -136,7 +143,11 @@ impl McpServer {
         Ok(())
     }
 
-    pub async fn serve_http(self, http: HttpConfig) -> Result<(), Box<dyn Error>> {
+    pub async fn serve_http(
+        self,
+        http: HttpConfig,
+        tokens: BTreeMap<String, TokenConfig>,
+    ) -> Result<(), Box<dyn Error>> {
         if http.listen.is_empty() {
             return Err("http.listen must contain at least one address".into());
         }
@@ -148,6 +159,7 @@ impl McpServer {
             }
         }
         config.allowed_hosts.extend(http.allowed_hosts);
+        let defaults = self.mcp.clone();
         let app = api::router(self.clone(), config.allowed_hosts.clone());
         let shutdown = config.cancellation_token.clone();
         let service = StreamableHttpService::new(
@@ -156,7 +168,7 @@ impl McpServer {
             config,
         );
         let app = app.route_service("/mcp", service);
-        let app = auth::protect(app, http.auth, &http.listen)?;
+        let app = auth::protect(app, http.auth, &http.listen, tokens, &defaults)?;
 
         let mut listeners = Vec::new();
         for addr in http.listen {
@@ -195,6 +207,42 @@ impl McpServer {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for McpServer {
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        let excluded = &self.profile(&context).exclude_tools;
+        let mut tools = self.tool_router.list_all();
+        tools.retain(|tool| !excluded.contains(tool.name.as_ref()));
+        let mut result = ListToolsResult::with_all_items(tools);
+        if context
+            .protocol_version()
+            .is_some_and(|v| v >= ProtocolVersion::V_2026_07_28)
+        {
+            result.ttl_ms = Some(0);
+            result.cache_scope = Some(CacheScope::Private);
+        }
+        Ok(result)
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        if self
+            .profile(&context)
+            .exclude_tools
+            .contains(request.name.as_ref())
+        {
+            return Err(McpError::invalid_params("tool not found", None));
+        }
+        self.tool_router
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("BYOMem4AI", env!("CARGO_PKG_VERSION")))

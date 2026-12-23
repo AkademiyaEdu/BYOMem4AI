@@ -1,27 +1,39 @@
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use super::{Memory, MemoryResult, node_path, resolve};
-use crate::types::memory::MemoryEdit;
+use crate::types::memory::{EditMemoryArgs, MemoryEdit, WriteMemoryArgs};
+
+pub fn diff(from: Option<&str>, to: Option<&str>, before: &str, after: &str) -> String {
+    similar::udiff::unified_diff(
+        similar::Algorithm::Myers,
+        before,
+        after,
+        1,
+        Some((from.unwrap_or("/dev/null"), to.unwrap_or("/dev/null"))),
+    )
+}
 
 fn apply_edits(mut body: String, edits: &[MemoryEdit]) -> MemoryResult<String> {
     for (index, edit) in edits.iter().enumerate() {
-        if edit.old.is_empty() {
-            return Err(format!("edits[{index}].old must not be empty").into());
+        let old = &edit.old_string;
+        if old.is_empty() {
+            return Err(format!("edits[{index}].old_string must not be empty").into());
         }
-        let Some(start) = body.find(&edit.old) else {
-            return Err(format!("edits[{index}].old not found; reread the memory").into());
+        let Some(start) = body.find(old) else {
+            return Err(format!("edits[{index}].old_string not found; reread the memory").into());
         };
         if edit.replace_all {
-            body = body.replace(&edit.old, &edit.new);
+            body = body.replace(old, &edit.new_string);
             continue;
         }
         // Comparing first and last positions catches overlapping matches too.
-        if body.rfind(&edit.old) != Some(start) {
-            return Err(
-                format!("edits[{index}].old matches more than once; include more context").into(),
-            );
+        if body.rfind(old) != Some(start) {
+            return Err(format!(
+                "edits[{index}].old_string matches more than once; include more context"
+            )
+            .into());
         }
-        body.replace_range(start..start + edit.old.len(), &edit.new);
+        body.replace_range(start..start + old.len(), &edit.new_string);
     }
     Ok(body)
 }
@@ -104,83 +116,106 @@ impl Memory {
         Ok(db)
     }
 
-    pub async fn create(
-        &self,
-        path: &str,
-        summary: Option<String>,
-        content: Option<String>,
-    ) -> MemoryResult<()> {
-        let path = node_path(path)?;
-        let mut db = self.begin_write().await?;
-        let id = insert_node(&mut db, path, summary.as_deref(), content.as_deref()).await?;
-        db.commit().await?;
-        self.mark_dirty([id]);
-        Ok(())
+    pub async fn write(&self, args: WriteMemoryArgs) -> MemoryResult<String> {
+        if args.content.is_some() && args.append.is_some() {
+            return Err("Supply only one of content or append".into());
+        }
+        if args.append.as_deref() == Some("") {
+            return Err("append must not be empty".into());
+        }
+        self.save(&args.path, args.summary, |_, before| {
+            if let Some(append) = args.append {
+                let mut body = before.unwrap_or_default().to_owned();
+                if !body.is_empty() && !body.ends_with("\n\n") {
+                    if !body.ends_with('\n') {
+                        body.push('\n');
+                    }
+                    body.push('\n');
+                }
+                body.push_str(&append);
+                return Ok(Some(body));
+            }
+            Ok(args.content.unwrap_or_else(|| before.map(str::to_owned)))
+        })
+        .await
+    }
+
+    pub async fn edit(&self, args: EditMemoryArgs) -> MemoryResult<String> {
+        if args.edits.is_empty() {
+            return Err("edits must not be empty".into());
+        }
+        self.save(&args.path, args.summary, |exists, before| {
+            if !exists {
+                return Err(super::MissingMemory(args.path.clone()).into());
+            }
+            let body =
+                before.ok_or_else(|| format!("Memory has no body to edit: {}", args.path))?;
+            apply_edits(body.to_owned(), &args.edits).map(Some)
+        })
+        .await
     }
 
     // The outer Option indicates whether the field was supplied. Explicit
     // JSON null clears it; an omitted field keeps its current value.
-    pub async fn update(
+    async fn save(
         &self,
         path: &str,
         summary: Option<Option<String>>,
-        mut content: Option<Option<String>>,
-        append: Option<String>,
-        edits: Option<Vec<MemoryEdit>>,
-    ) -> MemoryResult<()> {
+        update: impl FnOnce(bool, Option<&str>) -> MemoryResult<Option<String>>,
+    ) -> MemoryResult<String> {
         let path = node_path(path)?;
-        let operations = [content.is_some(), append.is_some(), edits.is_some()];
-        match operations.into_iter().filter(|&set| set).count() {
-            0 if summary.is_none() => {
-                return Err("Provide summary, content, append or edits to update".into());
-            }
-            0 | 1 => {}
-            _ => return Err("Supply only one of content, append or edits".into()),
-        }
-        if append.as_deref() == Some("") {
-            return Err("append must not be empty".into());
-        }
-        if edits.as_ref().is_some_and(Vec::is_empty) {
-            return Err("edits must not be empty".into());
-        }
         let mut db = self.begin_write().await?;
-        if let Some(edits) = edits {
-            let body = sqlx::query_scalar::<_, Option<String>>(
-                "SELECT content FROM memory WHERE id = memory_id($1) AND deleted_at IS NULL FOR UPDATE",
-            )
-            .bind(path)
-            .fetch_optional(&mut *db)
-            .await?
-            .ok_or_else(|| format!("Memory not found: {path}"))?
-            .ok_or_else(|| format!("Memory has no body to edit: {path}"))?;
-            content = Some(Some(apply_edits(body, &edits)?));
-        }
-        let id = sqlx::query_scalar(
-            "UPDATE memory SET
-                summary = CASE WHEN $2 THEN $3 ELSE summary END,
-                content = CASE
-                    WHEN $4 THEN $5
-                    WHEN $6::text IS NULL THEN content
-                    WHEN content IS NULL OR content = '' THEN $6
-                    WHEN right(content, 2) = E'\\n\\n' THEN content || $6
-                    WHEN right(content, 1) = E'\\n' THEN content || E'\\n' || $6
-                    ELSE content || E'\\n\\n' || $6
-                END,
-                updated_at = now()
-             WHERE id = memory_id($1) AND deleted_at IS NULL RETURNING id",
+        let row = sqlx::query_as::<_, (i64, Option<String>, Option<String>)>(
+            "SELECT id, summary, content FROM memory WHERE id = memory_id($1) AND deleted_at IS NULL FOR UPDATE",
         )
         .bind(path)
-        .bind(summary.is_some())
-        .bind(summary.flatten())
-        .bind(content.is_some())
-        .bind(content.flatten())
-        .bind(append)
         .fetch_optional(&mut *db)
-        .await?
-        .ok_or_else(|| format!("Memory not found: {path}"))?;
+        .await?;
+        let (id, old_summary, before) = match row {
+            Some((id, summary, content)) => (Some(id), summary, content),
+            None => (None, None, None),
+        };
+        let after = update(id.is_some(), before.as_deref())?;
+        let summary = summary.as_ref().unwrap_or(&old_summary);
+        let from = id.map(|_| path);
+        let id = if let Some(id) = id {
+            if *summary == old_summary && before == after {
+                return Ok(format!("Unchanged {path}"));
+            }
+            sqlx::query(
+                "UPDATE memory SET summary = $2, content = $3, updated_at = now() WHERE id = $1",
+            )
+            .bind(id)
+            .bind(summary)
+            .bind(&after)
+            .execute(&mut *db)
+            .await?;
+            id
+        } else {
+            insert_node(&mut db, path, summary.as_deref(), after.as_deref()).await?
+        };
         db.commit().await?;
         self.mark_dirty([id]);
-        Ok(())
+        let status = if from.is_some() { "M" } else { "A" };
+        let mut result = format!("{status} {path}\n");
+        if *summary != old_summary {
+            let label = format!("{path} (summary)");
+            result.push_str(&diff(
+                from.map(|_| label.as_str()),
+                Some(&label),
+                old_summary.as_deref().unwrap_or_default(),
+                summary.as_deref().unwrap_or_default(),
+            ));
+        }
+        if before != after {
+            result.push_str(&diff(
+                from,
+                Some(path),
+                before.as_deref().unwrap_or_default(),
+                after.as_deref().unwrap_or_default(),
+            ));
+        }
+        Ok(result)
     }
 
     pub async fn move_node(&self, path: &str, target: &str) -> MemoryResult<()> {

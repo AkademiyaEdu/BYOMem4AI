@@ -60,20 +60,8 @@ pub struct PatchMemoryArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CreateMemoryArgs {
-    /// Full new path, e.g. project/BYOMem4AI. Names of the form [name] or __name__ are reserved.
-    pub path: String,
-    /// Short description for list_memory.
-    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    /// Markdown body. Omit to create a node without a body.
-    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateMemoryArgs {
+pub struct WriteMemoryArgs {
+    /// Full path, e.g. project/BYOMem4AI. Names of the form [name] or __name__ are reserved.
     pub path: String,
     /// New summary, or null to remove the summary.
     #[serde(default, deserialize_with = "provided")]
@@ -97,14 +85,22 @@ pub struct UpdateMemoryArgs {
         skip_serializing_if = "Option::is_none"
     )]
     pub append: Option<String>,
-    /// Exact replacements applied in order. Any failed match cancels the whole update.
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EditMemoryArgs {
+    pub path: String,
+    /// New summary, or null to remove the summary.
     #[serde(default, deserialize_with = "provided")]
     #[schemars(
-        with = "Vec<MemoryEdit>",
-        length(min = 1),
+        schema_with = "nullable_string",
         skip_serializing_if = "Option::is_none"
     )]
-    pub edits: Option<Vec<MemoryEdit>>,
+    pub summary: Option<Option<String>>,
+    /// Exact replacements applied in order. Any failed match cancels the whole update.
+    #[schemars(length(min = 1))]
+    pub edits: Vec<MemoryEdit>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -112,9 +108,9 @@ pub struct UpdateMemoryArgs {
 pub struct MemoryEdit {
     /// Non-empty text that must match after preceding edits. Must be unique by default.
     #[schemars(length(min = 1))]
-    pub old: String,
+    pub old_string: String,
     /// Replacement text. Use "" to delete, or include the old text to insert around it.
-    pub new: String,
+    pub new_string: String,
     /// Dangerous: replace every non-overlapping match in this node's body, including in
     /// unrelated sections. Read the full body first and verify every match should change.
     #[serde(default)]

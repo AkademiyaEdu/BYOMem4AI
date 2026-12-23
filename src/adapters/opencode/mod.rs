@@ -1,6 +1,7 @@
 mod attachment;
 mod conversation;
 mod index;
+mod list;
 mod messages;
 mod parts;
 mod turn;

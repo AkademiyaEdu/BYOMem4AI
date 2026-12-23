@@ -17,7 +17,7 @@ impl McpServer {
         Omit a category to skip it. Zero means all, only with both bounds and no query. \
         Match any value per field and all fields within each category. Use include or exclude \
         per field, never both. Either replaces that field's default; exclude with [] clears it. \
-        Use get_turn or read_memory for context."
+        Use get_turn or read for context."
     )]
     async fn search(
         &self,

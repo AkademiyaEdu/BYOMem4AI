@@ -24,7 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let server = McpServer::new(config.sources, memory, config.search, config.mcp)?;
     match config.http {
-        Some(http) => server.serve_http(http).await?,
+        Some(http) => server.serve_http(http, config.tokens).await?,
         None => server.serve_stdio().await?,
     }
     Ok(())
