@@ -1,4 +1,4 @@
-use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD, Engine as _};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use rmcp::{
     handler::server::wrapper::{Json, Parameters},
     model::{CallToolResult, ContentBlock, ResourceContents},
@@ -13,7 +13,10 @@ use crate::{search::filter::Filters, server::McpServer, types::conversation::*};
 impl McpServer {
     #[tool(
         description = "List top-level conversations by last update, newest first, including \
-        metadata changes. Pass the returned cursor with the same filters for the next page. \
+        metadata changes. Combine before, after and around freely. Use the last updated_at \
+        as before for older sessions or the first as after for newer ones. With after alone, \
+        select the earliest matches; otherwise select the latest, or center on around. \
+        Sessions with the same updated_at stay together even if this exceeds limit. \
         Each field can appear in include or exclude, not both. Use source and session_id \
         with read_conversation to read a session."
     )]
@@ -26,17 +29,11 @@ impl McpServer {
                 "limit must be between 1 and {MAX_CONVERSATIONS}"
             )));
         }
-        let cursor = args
-            .cursor
-            .map(|text| {
-                BASE64_URL_SAFE_NO_PAD
-                    .decode(text)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<ConversationCursor>(&bytes).ok())
-                    .ok_or("Invalid conversation cursor")
-            })
-            .transpose()
-            .map_err(tool_error)?;
+        if let (Some(after), Some(before)) = (args.after, args.before)
+            && after >= before
+        {
+            return Err(tool_error("after must be earlier than before"));
+        }
         args.include.normalize(&self.sources).map_err(tool_error)?;
         args.exclude.normalize(&self.sources).map_err(tool_error)?;
         let filters = Filters::conversations(
@@ -53,26 +50,15 @@ impl McpServer {
             if filters.allows_source(name) {
                 conversations.extend(
                     source
-                        .list_conversations(&filters, cursor.as_ref(), args.limit + 1)
+                        .list_conversations(&filters, &args)
                         .await
                         .map_err(|err| tool_error(format!("{name}: {err}")))?,
                 );
             }
         }
-        // The cursor and every source query use the same total ordering, even for ties.
         conversations.sort_unstable_by(|a, b| b.key().cmp(&a.key()));
-        let limit = usize::from(args.limit);
-        let cursor = if conversations.len() > limit {
-            conversations.truncate(limit);
-            let key = conversations[limit - 1].key();
-            Some(BASE64_URL_SAFE_NO_PAD.encode(serde_json::to_vec(&key).map_err(tool_error)?))
-        } else {
-            None
-        };
-        Ok(Json(Conversations {
-            conversations,
-            cursor,
-        }))
+        trim_page(&mut conversations, &args);
+        Ok(Json(Conversations { conversations }))
     }
 
     #[tool(
@@ -140,6 +126,39 @@ impl McpServer {
             .map_err(tool_error)?;
         Ok(CallToolResult::success(vec![attachment_content(file)]))
     }
+}
+
+// Choose the page after merging all sources, then expand both edges to whole milliseconds.
+fn trim_page(rows: &mut Vec<Conversation>, args: &ListConversationsArgs) {
+    let limit = usize::from(args.limit);
+    if rows.len() <= limit {
+        return;
+    }
+    let last_start = rows.len() - limit;
+    let mut start = if let Some(around) = args.around {
+        let time = |row: &Conversation| i128::from(row.time_updated) * 1_000_000;
+        let center = around.as_nanosecond();
+        let split = rows.partition_point(|row| time(row) >= center);
+        // Give an odd slot to the closer side. Fill from the other side near a bound.
+        let nearer_newer = split > 0
+            && (split == rows.len()
+                || time(&rows[split - 1]) - center <= center - time(&rows[split]));
+        let newer = limit / 2 + usize::from(limit % 2 == 1 && nearer_newer);
+        split.saturating_sub(newer).min(last_start)
+    } else if args.after.is_some() && args.before.is_none() {
+        last_start
+    } else {
+        0
+    };
+    let mut end = start + limit;
+    while start > 0 && rows[start - 1].time_updated == rows[start].time_updated {
+        start -= 1;
+    }
+    while end < rows.len() && rows[end].time_updated == rows[end - 1].time_updated {
+        end += 1;
+    }
+    rows.truncate(end);
+    rows.drain(..start);
 }
 
 fn attachment_content(Attachment { mime, bytes }: Attachment) -> ContentBlock {
