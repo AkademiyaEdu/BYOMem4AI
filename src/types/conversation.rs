@@ -1,3 +1,4 @@
+use jiff::Timestamp;
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -10,12 +11,18 @@ pub const MAX_CONVERSATIONS: u16 = 50;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListConversationsArgs {
-    /// Maximum number of sessions across all sources.
+    /// Target page size across all sources. Ties at either edge are returned together.
     #[schemars(range(min = 1, max = MAX_CONVERSATIONS))]
     pub limit: u16,
-    /// Cursor returned by the previous page with the same filters.
+    /// Only sessions updated strictly before this RFC 3339 timestamp.
     #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
+    pub before: Option<Timestamp>,
+    /// Only sessions updated strictly after this RFC 3339 timestamp.
+    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Timestamp>,
+    /// Center the page on this RFC 3339 timestamp within any supplied bounds.
+    #[schemars(with = "String", default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<Timestamp>,
     /// Keep matches. Each supplied array must be nonempty.
     #[serde(default)]
     pub include: ConversationFilters,
@@ -48,9 +55,6 @@ pub struct ConversationFilters {
 #[derive(Serialize, JsonSchema)]
 pub struct Conversations {
     pub conversations: Vec<Conversation>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "String", default)]
-    pub cursor: Option<String>,
 }
 
 #[derive(sqlx::FromRow, Serialize, JsonSchema)]
@@ -68,8 +72,6 @@ pub struct Conversation {
     #[serde(skip)]
     pub time_updated: i64,
 }
-
-pub type ConversationCursor = (i64, String, String);
 
 impl Conversation {
     pub fn key(&self) -> (i64, &str, &str) {
